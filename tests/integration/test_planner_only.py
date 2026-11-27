@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import subprocess
 
@@ -32,6 +33,8 @@ def test_release_planner_only_integration(planner_id: str) -> None:
     try:
         executable = _release_executable(PROJECT_ROOT / "build")
     except (FileNotFoundError, ValueError) as exc:
+        if os.environ.get("ADAS_REQUIRE_BRIDGE") == "1":
+            pytest.fail(f"Required Release simulator bridge unavailable: {exc}")
         pytest.skip(f"Release simulator bridge unavailable: {exc}")
 
     request, sim = build_plan_request(SCENARIO, max_steps=200)

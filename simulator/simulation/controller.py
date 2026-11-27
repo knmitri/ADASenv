@@ -29,6 +29,11 @@ class SimulatorController:
 
     def apply_limits(self, command: MotionCommand) -> SimulatorActuatorCommand:
         """Clamp and normalize a planner command for the simulator interface."""
+        if not np.all(np.isfinite((
+            command.longitudinal_acceleration_mps2,
+            command.front_mid_axle_steering_angle_rad,
+        ))):
+            raise ValueError("acceleration and steering_angle must be finite")
         acceleration = float(np.clip(
             command.longitudinal_acceleration_mps2,
             self.min_longitudinal_acceleration_mps2,

@@ -89,6 +89,17 @@ target_link_libraries(model_parity_test PRIVATE reference_parking_stack)
 target_compile_features(model_parity_test PRIVATE cxx_std_17)
 add_test(NAME model_parity_test COMMAND model_parity_test)
 
+add_executable(stack_safety_test tests/cpp/stack_safety_test.cpp)
+target_link_libraries(stack_safety_test PRIVATE reference_parking_stack)
+target_compile_features(stack_safety_test PRIVATE cxx_std_17)
+add_test(NAME stack_safety_test COMMAND stack_safety_test)
+
+add_executable(planner_config_test tests/cpp/planner_config_test.cpp sim_bridge/src/cli.cpp)
+target_include_directories(planner_config_test PRIVATE sim_bridge/include)
+target_link_libraries(planner_config_test PRIVATE reference_parking_stack)
+target_compile_features(planner_config_test PRIVATE cxx_std_17)
+add_test(NAME planner_config_test COMMAND planner_config_test)
+
 add_executable(
   functional_components_test
   tests/cpp/functional_components_test.cpp
@@ -171,6 +182,8 @@ set(
   reference_parking_stack
   tcp_json_sim_bridge
   model_parity_test
+  stack_safety_test
+  planner_config_test
   functional_components_test
   reeds_shepp_verification_test
   bridge_protocol_test

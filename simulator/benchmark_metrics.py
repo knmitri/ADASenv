@@ -83,6 +83,13 @@ def measure_path(path: list[dict[str, Any]], sim: Any) -> dict[str, Any]:
                 path_collision = True
                 break
 
+        # Real simulator instances share the same conservative swept validator
+        # as execution. Retain pose-only compatibility for lightweight clients.
+        motion_check = getattr(sim, "check_motion_collision", None)
+        if not path_collision and callable(motion_check):
+            poses = [(x, y, heading) for (x, y), heading in zip(coordinates, headings)]
+            path_collision = any(motion_check(first, last) for first, last in zip(poses, poses[1:]))
+
         _, _, goal_heading = sim.get_goal_pose()
         final_corners = geometry.corners(*coordinates[-1], headings[-1])
         reaches_goal = (

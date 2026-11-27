@@ -45,6 +45,10 @@ TRIAL_FIELDS = (
     "wall_clock_execution_seconds", "episode_wall_clock_seconds",
     "episode_duration_seconds", "simulated_duration_seconds",
     "simulation_speed_factor",
+    "command_latency_source", "command_latency_observation", "command_latency_count",
+    "command_latency_mean_ms", "command_latency_p95_ms", "command_latency_max_ms",
+    "simulation_dt_seconds", "command_deadline_ms",
+    "command_deadline_miss_count", "command_deadline_miss_rate",
     "process_spawn_seconds", "stack_launch_to_connection_seconds", "handshake_seconds",
     "simulation_steps", "simulation_step_time_seconds", "path_length_m",
     "path_waypoint_count", "path_direction_changes", "final_position_error_m",
@@ -431,7 +435,7 @@ def execute_trial(
     result["episode_duration_seconds"] = result.get(
         "episode_wall_clock_seconds"
     )
-    dt = float(get_config()["simulation"]["dt"])
+    dt = float(result.get("simulation_dt_seconds", get_config()["simulation"]["dt"]))
     steps = result.get("simulation_steps", result.get("steps"))
     result["simulated_duration_seconds"] = (
         float(steps) * dt if isinstance(steps, (int, float)) else None
@@ -491,6 +495,8 @@ def execute_planner_only_trial(
     """Invoke the selected C++ planner directly, without TCP or simulation."""
     sim: ParkingSimulationEnvironment | None = None
     request_sha256: str | None = None
+    planner_configuration = None
+    simulation_configuration = None
     started = time.perf_counter()
     process_wall_seconds: float | None = None
     failure_reason = None
@@ -498,6 +504,7 @@ def execute_planner_only_trial(
     try:
         request, sim = build_plan_request(artifact, max_steps)
         request = experiment_runner.to_jsonable(request)
+        simulation_configuration = request.get("simulation")
         request_sha256 = hashlib.sha256(
             json.dumps(request, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
         ).hexdigest()
@@ -518,6 +525,7 @@ def execute_planner_only_trial(
             )
         response = json.loads(completed.stdout)
         points, diagnostics = _validate_planner_response(response)
+        planner_configuration = diagnostics.get("planner_configuration")
         path_metrics = experiment_runner.measure_path(points, sim)
         if points and path_metrics["path_length_m"] is None:
             raise ValueError("planner response contains malformed or non-finite path points")
@@ -603,6 +611,8 @@ def execute_planner_only_trial(
         "trial_index": trial_index,
         "is_warmup": is_warmup,
         "plan_request_sha256": request_sha256,
+        "planner_configuration": planner_configuration,
+        "simulation_configuration": simulation_configuration,
         "runner_log": str(log_path),
         "failure_reason": result.get("failure_reason") or failure_reason,
     })
@@ -818,6 +828,9 @@ def generate_report(
             else "- Closed-loop initial-plan and final-commanded-path validity check reported waypoints using the simulator's vehicle footprint, static obstacle, boundary, goal-slot, and heading rules. This is discrete waypoint validation, not continuous swept-path certification."
         ),
         "- Simulation step time is measured only around the Python `sim.step()` call. It does not include TCP and command handling.",
+        "- Per-trial command latency count/mean/p95/max (ms) and deadline miss count/rate are recorded in closed-loop trial JSON and CSV. "
+        + experiment_runner.COMMAND_LATENCY_OBSERVATION
+        + " Measurement uses perf_counter immediately before state send through command receive. Reset planning, Python simulation steps, rendering, trace writes and result acknowledgements are excluded. Planner-only mode has no command exchanges and no command latency measurements.",
         "- Failure trials are retained. Missing measurements remain blank and are not imputed. Outcome rates use only trials with a recorded outcome; aggregate CSVs include observation counts so missing outcomes are visible. Latency and path statistics likewise report available-sample counts.",
         "- The built-in scenario artifacts are deterministic and disable random spawning. Planner order alternates by scenario and trial; warm-ups are recorded but excluded from aggregates.",
         (

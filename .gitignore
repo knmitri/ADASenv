@@ -1,14 +1,28 @@
-*/.pyc*
-*/.log*
+# Python
+*.pyc
+*.log
 __pycache__/
-*.egg-info/ 
+*.egg-info/
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
 .venv/
 venv/
 dist/
+
+# CMake / build output
 build/
+
+# Local dependencies
+third_party/
+
+# Machine-specific CMake configuration
+CMakeUserPresets.json
+
+# Local VS Code configuration
+.vscode/
+
+# Generated artifacts
 artifacts/*
 !artifacts/scenarios/
 artifacts/scenarios/*

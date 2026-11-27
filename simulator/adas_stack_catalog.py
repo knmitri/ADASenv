@@ -9,6 +9,7 @@ from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_ADAS_STACK_CATALOG = PROJECT_ROOT / "catalogs" / "adas_stacks.json"
+MULTI_CONFIG_DIRS = ("Release", "RelWithDebInfo", "Debug", "MinSizeRel")
 
 
 @dataclass(frozen=True)
@@ -50,6 +51,33 @@ def load_adas_stack_catalog(catalog_path: Path = DEFAULT_ADAS_STACK_CATALOG) -> 
         )
         stacks[stack.stack_id] = stack
     return stacks
+
+
+def resolve_adas_executable(executable: Path) -> Path:
+    """Resolve configured executable across single-config and multi-config layouts."""
+
+    if executable.exists():
+        return executable
+
+    parent = executable.parent
+    name = executable.name
+
+    if parent.name in MULTI_CONFIG_DIRS:
+        single_config_candidate = parent.parent / name
+        if single_config_candidate.exists():
+            return single_config_candidate
+        for config_dir in MULTI_CONFIG_DIRS:
+            candidate = parent.parent / config_dir / name
+            if candidate.exists():
+                return candidate
+        return executable
+
+    for config_dir in MULTI_CONFIG_DIRS:
+        candidate = parent / config_dir / name
+        if candidate.exists():
+            return candidate
+
+    return executable
 
 
 def get_adas_stack(

@@ -1,4 +1,5 @@
 from argparse import Namespace
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -6,6 +7,7 @@ import sys
 import pytest
 
 import simulator.experiment_runner as experiment_runner
+from simulator.adas_stack_catalog import AdasStackSpec
 from simulator.simulation import ParkingLot
 from simulator.simulation.scenarios.parking import ParkingScenario
 
@@ -349,6 +351,35 @@ def test_stack_process_is_allowed_to_exit_gracefully() -> None:
     assert not process.killed
 
 
+def test_launch_adas_stack_resolves_single_config_executable(tmp_path, monkeypatch) -> None:
+    configured = tmp_path / "build" / "Release" / "tcp_json_sim_bridge.exe"
+    resolved = tmp_path / "build" / "tcp_json_sim_bridge.exe"
+    resolved.parent.mkdir(parents=True, exist_ok=True)
+    resolved.write_bytes(b"exe")
+    stack = AdasStackSpec(
+        stack_id="test",
+        name="test",
+        executable=configured,
+        args=("--tcp-client", "--host", "{host}", "--port", "{port}"),
+    )
+
+    launched = {}
+
+    class _Proc:
+        pass
+
+    def fake_popen(command):
+        launched["command"] = command
+        return _Proc()
+
+    monkeypatch.setattr(experiment_runner.subprocess, "Popen", fake_popen)
+    process = experiment_runner.launch_adas_stack(stack, "127.0.0.1", 8765)
+
+    assert isinstance(process, _Proc)
+    assert launched["command"][0] == str(resolved)
+    assert launched["command"][1:] == ["--tcp-client", "--host", "127.0.0.1", "--port", "8765"]
+
+
 def test_handshake_failure_closes_socket_and_stops_stack(monkeypatch) -> None:
     server_socket = _FakeSocket()
     server = _FakeServer(client_socket=server_socket)
@@ -486,6 +517,7 @@ def test_remote_slot_success_preserves_result_and_closes_resources(tmp_path, mon
 
     assert result["success"]
     assert result["steps"] == 1
+    assert result["planner_configuration"] is None
     assert result["trace_path"] == str(traces[0].path)
     assert sim.closed
     assert sim.close_calls == 1
@@ -493,6 +525,106 @@ def test_remote_slot_success_preserves_result_and_closes_resources(tmp_path, mon
     assert visualizer.close_calls == 1
     assert traces[0]._file.closed
     assert traces[0].close_calls == 1
+
+
+def test_command_latency_measures_only_state_command_roundtrips(tmp_path, monkeypatch):
+    class Clock:
+        now = 0.0
+
+        def __call__(self):
+            return self.now
+
+    clock = Clock()
+    configuration = {"max_expansions": 123, "analytic": True}
+
+    class Simulation(_FakeSimulation):
+        def step(self, acceleration, steering):
+            clock.now += 2.0  # Simulator work must not inflate command latency.
+            state, info = super().step(acceleration, steering)
+            info["done"] = self.step_count == 3
+            return state, info
+
+    class Connection:
+        request_type = None
+        step = 0
+
+        def send(self, payload):
+            self.request_type = payload["type"]
+            self.step = payload.get("step", 0)
+            clock.now += 0.015625 if self.request_type == "state" else 4.0
+
+        def receive(self):
+            if self.request_type == "reset":
+                clock.now += 8.0
+                return {
+                    "type": "ready",
+                    "planned_path": [],
+                    "planning_diagnostics": {
+                        "planning_time_ms": 7.0,
+                        "planner_configuration": configuration,
+                    },
+                }
+            if self.request_type == "result":
+                clock.now += 16.0
+                return {"type": "ack"}
+            clock.now += (0.015625, 0.046875, 0.109375)[self.step]
+            return {
+                "type": "command",
+                "longitudinal_acceleration_mps2": 0.0,
+                "front_mid_axle_steering_angle_rad": 0.0,
+                "planning_diagnostics": {"planner_configuration": {"changed": True}},
+            }
+
+    sim = Simulation()
+    monkeypatch.setattr(experiment_runner.time, "perf_counter", clock)
+    monkeypatch.setattr(experiment_runner, "ParkingSimulationEnvironment", lambda **_kw: sim)
+    config = _remote_slot_config()
+    config["simulation"]["dt"] = 0.0625
+    result = experiment_runner.run_remote_slot(
+        connection=Connection(), config=config, scenario=_scenario(), log_interval=0,
+        live_render=False, render_every=1, save_render_dir=None, trace_dir=tmp_path,
+    )
+
+    assert result["command_latency_count"] == result["steps"] == 3
+    assert result["command_latency_mean_ms"] == pytest.approx(218.75 / 3)
+    assert result["command_latency_p95_ms"] == pytest.approx(118.75)
+    assert result["command_latency_max_ms"] == 125.0
+    assert result["command_deadline_ms"] == 62.5
+    assert result["simulation_dt_seconds"] == 0.0625
+    assert result["command_deadline_miss_count"] == 1
+    assert result["command_deadline_miss_rate"] == pytest.approx(1 / 3)
+    assert result["simulation_step_time_seconds"] == 2.0
+    assert result["initial_planning_latency_ms"] == 7.0
+    assert result["planner_configuration"] == configuration
+    assert result["simulation_configuration"] == config["simulation"]
+    assert "not server compute time or a real-time guarantee" in result["command_latency_observation"]
+    events = [json.loads(line) for line in Path(result["trace_path"]).read_text().splitlines()]
+    steps = [event for event in events if event["event"] == "step"]
+    assert [event["command_latency_ms"] for event in steps] == [31.25, 62.5, 125.0]
+    assert [event["command_deadline_missed"] for event in steps] == [False, False, True]
+    for event in steps:
+        assert event["simulation_dt_seconds"] == 0.0625
+        assert event["command_deadline_ms"] == 62.5
+        assert event["command_latency_source"] == result["command_latency_source"]
+    assert events[-1]["result"]["command_latency_count"] == 3
+
+
+def test_command_latency_empty_samples_remain_unobserved():
+    metrics = experiment_runner.command_latency_metrics([], 0.05)
+    assert metrics["command_latency_count"] == 0
+    assert metrics["command_deadline_miss_count"] == 0
+    assert metrics["command_deadline_miss_rate"] is None
+    for name in ("mean", "p95", "max"):
+        assert metrics[f"command_latency_{name}_ms"] is None
+
+
+def test_command_latency_single_sample_at_deadline_is_not_a_miss():
+    metrics = experiment_runner.command_latency_metrics([0.0625], 0.0625)
+    assert metrics["command_latency_count"] == 1
+    for name in ("mean", "p95", "max"):
+        assert metrics[f"command_latency_{name}_ms"] == 62.5
+    assert metrics["command_deadline_miss_count"] == 0
+    assert metrics["command_deadline_miss_rate"] == 0.0
 
 
 def test_reset_failure_closes_partially_initialized_simulator(monkeypatch) -> None:

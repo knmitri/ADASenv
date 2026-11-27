@@ -102,9 +102,14 @@ def test_rotated_goal_success_uses_slot_polygon() -> None:
     sim.vehicle.y = goal_y
     sim.vehicle.yaw = goal_heading
 
+    for _ in range(9):
+        _, info = sim.step(acceleration=0.0, steering_angle=0.0)
+        assert not info["goal_reached"]
     _, info = sim.step(acceleration=0.0, steering_angle=0.0)
 
     assert info["goal_reached"]
+    assert not info["collision"]
+    assert info["goal_settled_seconds"] == 0.5
 
 
 def test_parked_cars_are_static_collisions() -> None:

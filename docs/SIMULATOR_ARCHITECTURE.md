@@ -23,6 +23,37 @@ steering angle. It limits those commands using its actuator model, advances the
 authoritative bicycle model, and evaluates outcome from the true vehicle
 footprint.
 
+Parking completion requires whole-footprint containment, acceptable heading,
+and `abs(velocity) <= goal_speed_tolerance_mps` (default 0.05 m/s), maintained
+for `goal_settle_time_seconds` (default 0.5 simulated seconds). An interval
+counts only when both endpoint states meet these conditions. A collision or
+condition violation clears the hold; reset clears it too. Historical
+collision-free success remains required by the experiment runner. Settle
+time and speed tolerance must be finite and nonnegative; timestep must be
+finite and positive. Old benchmark results used pose-only completion and are
+not directly comparable with this scoring revision.
+
+Each vehicle step still performs exactly one actuator-aware Euler update.
+Collision scoring checks the swept footprint between its endpoints, using
+linear rear-axle translation and shortest-angle heading interpolation.
+Endpoint convex hulls plus a rotation-error bound conservatively enclose the
+motion. Broad-phase rejection and adaptive refinement keep clear intervals
+cheap; unresolved overlaps and resource exhaustion fail closed. This can
+over-report near-contact collisions, but does not accept a path merely because
+its sampled endpoints are clear. Benchmark path validation uses the same
+motion queries between waypoints. Nonfinite commands are rejected before
+vehicle or episode state changes.
+
+Experiment results include `command_latency_count`, mean/p95/max command
+latency in milliseconds, and `command_deadline_miss_count` / miss rate against
+the simulation timestep. These measure the state-send to command-receive
+roundtrip, including transport and decoding, not just C++ computation. Reset
+planning is timed separately. Per-step traces include the latency and deadline
+status. A miss means strictly greater than the timestep. The simulation pauses
+while waiting for a command, so these are offline observations, not proof of
+real-time performance. Effective planner and simulation configuration are
+recorded alongside results.
+
 ## Module Map
 
 | File or package | Responsibility |

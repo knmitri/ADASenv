@@ -17,6 +17,18 @@ only the local experiment adapter.
 For contributor-oriented architecture documentation, see the
 [architecture guide index](docs/README.md).
 
+Parking success requires the whole vehicle to be inside the goal slot with
+acceptable heading and speed at most 0.05 m/s for 0.5 simulated seconds.
+Swept-footprint checks detect contact between simulation endpoints. These
+stricter scoring rules make old pose-only results non-comparable. See the
+[simulator guide](docs/SIMULATOR_ARCHITECTURE.md) for configurable thresholds,
+collision conservatism, and transport-inclusive command latency metrics.
+
+The [stack guide](docs/ADAS_STACK_ARCHITECTURE.md#runtime-hybrid-a-configuration)
+documents optional runtime Hybrid A* tuning and actuator-aware stopping checks.
+CI runs C++ and Python unit suites plus Release bridge integration and a
+headless closed-loop parking regression, retaining failure traces as artifacts.
+
 ## Architecture
 
 ```text

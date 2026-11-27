@@ -29,7 +29,9 @@
     "start_position_x_range": [1.0, 6.0],
     "start_position_y_range": [1.0, 4.0],
     "collision_boundary_margin": 0.0,
-    "goal_heading_tolerance_deg": 10.0
+    "goal_heading_tolerance_deg": 10.0,
+    "goal_speed_tolerance_mps": 0.05,
+    "goal_settle_time_seconds": 0.5
   },
   "visualization": {
     "figure_width": 12,

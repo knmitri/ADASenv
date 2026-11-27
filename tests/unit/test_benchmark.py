@@ -657,6 +657,7 @@ def test_planner_only_uses_direct_planner_and_separate_latency_fields(
             ],
             "planning_diagnostics": {
                 "expanded_nodes": 4,
+                "planner_configuration": {"max_expansions": 123, "analytic": True},
                 "goal_connection_attempts": 1,
                 "closest_goal_distance_m": 1.0,
                 "planning_time_ms": 2.5,
@@ -701,13 +702,25 @@ def test_planner_only_uses_direct_planner_and_separate_latency_fields(
     assert trial["trial_status"] == "valid_plan"
     assert trial["collision_occurred"] is None
     assert trial["simulated_duration_seconds"] is None
+    assert trial["planner_configuration"] == {"max_expansions": 123, "analytic": True}
+    assert trial["simulation_configuration"] == request["simulation"]
+    assert trial.get("command_latency_count") is None
+    saved = json.loads((tmp_path / "trial.json").read_text(encoding="utf-8"))
+    assert saved["planner_configuration"] == trial["planner_configuration"]
 
 
 def test_closed_loop_trial_separates_wall_and_simulated_durations(tmp_path: Path):
     result_path = tmp_path / "result.json"
+    from simulator.experiment_runner import command_latency_metrics
+
+    command_metrics = command_latency_metrics([0.03125, 0.125], 0.0625)
+    configuration = {"max_expansions": 456}
 
     def successful_runner(_args):
         result_path.write_text(json.dumps({
+            **command_metrics,
+            "planner_configuration": configuration,
+            "simulation_configuration": {"dt": 0.0625, "max_episode_steps": 10},
             "success": True,
             "collision_occurred": False,
             "steps": 10,
@@ -733,9 +746,27 @@ def test_closed_loop_trial_separates_wall_and_simulated_durations(tmp_path: Path
     assert trial["benchmark_mode"] == "accelerated-closed-loop"
     assert trial["closed_loop_initial_planning_latency_ms"] == 4.0
     assert trial["planner_only_latency_ms"] is None
-    assert trial["simulated_duration_seconds"] == pytest.approx(0.5)
+    assert trial["simulated_duration_seconds"] == pytest.approx(0.625)
     assert trial["episode_wall_clock_seconds"] == pytest.approx(0.25)
-    assert trial["simulation_speed_factor"] == pytest.approx(2.0)
+    assert trial["simulation_speed_factor"] == pytest.approx(2.5)
+    assert trial["planner_configuration"] == configuration
+    assert trial["simulation_configuration"]["max_episode_steps"] == 10
+    for key, value in command_metrics.items():
+        assert trial[key] == value
+
+
+def test_command_latency_fields_are_exported_to_trial_csv(tmp_path: Path):
+    import csv
+    from simulator.benchmark import TRIAL_FIELDS, _write_csv
+    from simulator.experiment_runner import command_latency_metrics
+
+    metrics = command_latency_metrics([0.03125, 0.125], 0.0625)
+    path = tmp_path / "trials.csv"
+    _write_csv(path, [metrics], TRIAL_FIELDS)
+    with path.open(newline="", encoding="utf-8") as file:
+        row = next(csv.DictReader(file))
+    for key, value in metrics.items():
+        assert row[key] == str(value)
 
 
 def test_benchmark_cli_defaults_to_compatible_accelerated_closed_loop(

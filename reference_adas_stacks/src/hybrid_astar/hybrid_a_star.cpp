@@ -5,7 +5,9 @@
 #include <cmath>
 #include <cstddef>
 #include <functional>
+#include <limits>
 #include <queue>
+#include <stdexcept>
 #include <unordered_map>
 #include <vector>
 
@@ -16,8 +18,6 @@
 
 namespace parking_adas {
 namespace {
-constexpr double kPositionBinSize = 0.35;
-constexpr double kHeadingBinSize = 0.26;
 constexpr double kVelocityBinSize = 0.1;
 constexpr double kSteeringBinSize = 0.1;
 constexpr double kHeadingHeuristicWeight = 1.2;
@@ -29,8 +29,6 @@ constexpr double kSteeringCostWeight = 0.08;
 constexpr double kGoalConnectionDistance = 3.0;
 constexpr double kGoalConnectionHeadingTolerance = 2.4;
 constexpr int kMaxGoalConnectionAttempts = 8;
-constexpr int kMaxExpandedNodes = 15000;
-constexpr auto kPlanningTimeLimit = std::chrono::milliseconds(3000);
 
 struct StateKey {
     int x;
@@ -74,14 +72,24 @@ struct Node {
 };
 struct QueueItem { double score; int index; bool operator<(const QueueItem& other) const { return score > other.score; } };
 
-StateKey state_key(const Pose& pose, int direction, double velocity, double steering) {
+int quantize(double value, double bin) {
+    const double result = std::round(value / bin);
+    if (!std::isfinite(result) || result < std::numeric_limits<int>::min() ||
+        result > std::numeric_limits<int>::max()) {
+        throw std::invalid_argument("Hybrid A* state exceeds bin index range");
+    }
+    return static_cast<int>(result);
+}
+
+StateKey state_key(const Pose& pose, int direction, double velocity, double steering,
+                   const HybridAStarConfig& config) {
     return {
-        static_cast<int>(std::round(pose.x / kPositionBinSize)),
-        static_cast<int>(std::round(pose.y / kPositionBinSize)),
-        static_cast<int>(std::round(normalize_angle(pose.yaw) / kHeadingBinSize)),
+        quantize(pose.x, config.position_bin),
+        quantize(pose.y, config.position_bin),
+        quantize(normalize_angle(pose.yaw), config.heading_bin),
         direction,
-        static_cast<int>(std::round(velocity / kVelocityBinSize)),
-        static_cast<int>(std::round(steering / kSteeringBinSize)),
+        quantize(velocity, kVelocityBinSize),
+        quantize(steering, kSteeringBinSize),
     };
 }
 
@@ -129,6 +137,27 @@ bool propagate(const Node& current, int direction, double target_steering,
 
 }  // namespace
 
+void HybridAStarConfig::validate() const {
+    if (!std::isfinite(position_bin) || position_bin <= 0.0) {
+        throw std::invalid_argument("planner position bin must be finite and positive (metres)");
+    }
+    if (!std::isfinite(heading_bin) || heading_bin <= 0.0) {
+        throw std::invalid_argument("planner heading bin must be finite and positive (radians)");
+    }
+    if (max_expanded_nodes <= 0) {
+        throw std::invalid_argument("planner max expanded nodes must be a positive integer");
+    }
+    if (time_limit_ms <= 0) {
+        throw std::invalid_argument("planner time limit must be a positive integer (milliseconds)");
+    }
+}
+
+HybridAStarPlanner::HybridAStarPlanner() : HybridAStarPlanner(HybridAStarConfig{}) {}
+
+HybridAStarPlanner::HybridAStarPlanner(HybridAStarConfig config) : config_(config) {
+    config_.validate();
+}
+
 std::vector<Waypoint> HybridAStarPlanner::plan(const PlanRequest& input_request) {
     const PlanningContext context(input_request);
     const PlanRequest& request = context.request();
@@ -151,10 +180,11 @@ std::vector<Waypoint> HybridAStarPlanner::plan(const PlanRequest& input_request)
     std::unordered_map<StateKey, double, StateKeyHash> best;
     open.push({heuristic(nodes.front().pose, request.goal), 0});
     best.emplace(state_key(nodes.front().pose, nodes.front().direction,
-                           nodes.front().velocity, nodes.front().steering), 0.0);
+                           nodes.front().velocity, nodes.front().steering, config_), 0.0);
     const std::vector<double> steering = {-request.vehicle.max_steering_angle, -0.5 * request.vehicle.max_steering_angle,
         0.0, 0.5 * request.vehicle.max_steering_angle, request.vehicle.max_steering_angle};
-    const auto deadline = std::chrono::steady_clock::now() + kPlanningTimeLimit;
+    const auto deadline = std::chrono::steady_clock::now() +
+        std::chrono::milliseconds(config_.time_limit_ms);
     int goal_connection_attempts = 0;
     int best_index = 0;
     double best_goal_score = heuristic(nodes.front().pose, request.goal);
@@ -171,7 +201,7 @@ std::vector<Waypoint> HybridAStarPlanner::plan(const PlanRequest& input_request)
         return path;
     };
     for (int expanded = 0;
-         !open.empty() && expanded < kMaxExpandedNodes &&
+         !open.empty() && expanded < config_.max_expanded_nodes &&
              std::chrono::steady_clock::now() < deadline;
          ++expanded) {
         const int current_index = open.top().index;
@@ -220,12 +250,15 @@ std::vector<Waypoint> HybridAStarPlanner::plan(const PlanRequest& input_request)
                 (direction != current.direction ? kDirectionChangeCost : 0.0) +
                 kSteeringCostWeight * std::abs(steer);
             const StateKey next_key =
-                state_key(next.pose, direction, next.velocity, next.steering);
+                state_key(next.pose, direction, next.velocity, next.steering, config_);
             auto found = best.find(next_key);
             if (found != best.end() && found->second <= cost) continue;
             best[next_key] = cost;
             next.parent = current_index;
             next.cost = cost;
+            if (nodes.size() >= static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+                throw std::overflow_error("Hybrid A* node index range exhausted");
+            }
             nodes.push_back(next);
             const int index = static_cast<int>(nodes.size()) - 1;
             open.push({cost + heuristic(next.pose, request.goal), index});

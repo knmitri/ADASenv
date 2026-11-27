@@ -40,3 +40,30 @@ jobs:
         run: python -m pip install --upgrade pip && python -m pip install -e . pytest
       - name: Run Python tests
         run: python -m pytest -q
+
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      MPLBACKEND: Agg
+      ADAS_REQUIRE_BRIDGE: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install package and test dependencies
+        run: python -m pip install -e . pytest
+      - name: Configure Release bridge
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+      - name: Build Release bridge
+        run: cmake --build build --parallel 2
+      - name: Run cross-language and closed-loop regression tests
+        run: python -m pytest -q -m integration tests/integration --basetemp=artifacts/integration
+      - name: Upload integration traces and results on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integration-diagnostics
+          path: artifacts/integration
+          if-no-files-found: ignore

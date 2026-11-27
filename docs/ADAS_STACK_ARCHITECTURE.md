@@ -57,7 +57,7 @@ flowchart LR
     trajectory --> optimizer[TrajectoryOptimizer]
     optimizer --> tracker[TrajectoryTracker]
     state[VehicleState] --> tracker
-    tracker --> safety[One-step safety prediction]
+    tracker --> safety[Actuator-aware swept stopping prediction]
     safety --> command[MotionCommand]
 ```
 
@@ -101,8 +101,38 @@ by Reeds–Shepp: their numerical behavior and parity requirements differ.
 
 The public `PathPlanner::plan(const PlanRequest&)` boundary remains unchanged.
 `ParkingAdasStack` still stores its request for replanning and builds a
-zero-clearance context for the one-step safety query, which includes the latest
-dynamic obstacles.
+zero-clearance context for safety queries, which include the latest dynamic
+obstacles. Candidate commands use simulator-matching acceleration, velocity,
+steering-angle and steering-rate limits with a single Euler pose update per
+tick. The stack checks swept motion through that tick and a braking rollout to
+rest while holding achieved steering. Replacement commands receive the same
+check. Emergency braking requests no more acceleration than needed to stop
+without reversing within the next tick. Diagnostics distinguish verified
+`safety_braking` from `braking_collision_or_unverified`; the latter is bounded
+best-effort braking, not a collision-free guarantee. Obstacles are frozen
+snapshots during prediction, and conservative sweep/resource limits can reject
+clear motion. Planning remains synchronous and is not hard-real-time control.
+
+### Runtime Hybrid A* configuration
+
+`HybridAStarConfig` preserves default settings and validates finite positive
+discretization and positive integer budgets. The bridge accepts these optional
+arguments in both TCP and planner-only modes:
+
+| Argument | Default | Meaning |
+| --- | --- | --- |
+| `--planner-position-bin` | 0.35 | Position bin in metres |
+| `--planner-heading-bin` | 0.26 | Heading bin in radians |
+| `--planner-max-expanded-nodes` | 15000 | Search expansion budget |
+| `--planner-time-limit-ms` | 3000 | Wall-clock search budget |
+
+Add these arguments to a Hybrid A* stack's catalog `args` to tune experiments.
+They are rejected for other planners; invalid, duplicate, or incomplete tuning
+arguments are errors. Ready-response planning diagnostics contain
+`planner_configuration` with effective values and CLI arguments. Closed-loop
+and planner-only benchmark results retain this configuration. Wall-clock-limited
+search can still vary across machines. Other search costs and primitive choices
+remain source-level settings.
 
 The analytical Reeds–Shepp connector uses a conservative swept-footprint
 check between poses. For each subinterval it bounds any footprint point's

@@ -20,6 +20,7 @@ from simulator.adas_stack_catalog import (
     AdasStackSpec,
     get_adas_stack,
     load_adas_stack_catalog,
+    resolve_adas_executable,
 )
 from simulator.config_loader import get_config
 from simulator.simulation import AudiA5, MotionCommand, ParkingSimulationEnvironment, SimulatorController
@@ -36,6 +37,32 @@ from simulator.simulation.visualization import SimulationVisualizer
 
 
 PROTOCOL_VERSION = 1
+COMMAND_LATENCY_SOURCE = "transport_inclusive_state_command_roundtrip"
+COMMAND_LATENCY_OBSERVATION = (
+    "Offline wall-clock observation including serialization, transport, remote command "
+    "handling and response decoding; not server compute time or a real-time guarantee. "
+    "A deadline miss means roundtrip seconds > simulation dt; equality is not a miss. "
+    "P95 uses linear interpolation."
+)
+
+
+def command_latency_metrics(samples_seconds: list[float], dt: float) -> dict[str, Any]:
+    """Summarize completed state/command exchanges, excluding reset and result ack."""
+    samples_ms = np.asarray(samples_seconds, dtype=float) * 1000.0
+    count = len(samples_seconds)
+    misses = sum(sample > dt for sample in samples_seconds)
+    return {
+        "command_latency_source": COMMAND_LATENCY_SOURCE,
+        "command_latency_observation": COMMAND_LATENCY_OBSERVATION,
+        "command_latency_count": count,
+        "command_latency_mean_ms": float(np.mean(samples_ms)) if count else None,
+        "command_latency_p95_ms": float(np.percentile(samples_ms, 95)) if count else None,
+        "command_latency_max_ms": float(np.max(samples_ms)) if count else None,
+        "simulation_dt_seconds": dt,
+        "command_deadline_ms": dt * 1000.0,
+        "command_deadline_miss_count": misses,
+        "command_deadline_miss_rate": misses / count if count else None,
+    }
 
 
 class JsonLineConnection:
@@ -269,6 +296,8 @@ def _run_remote_slot(
     info: dict[str, Any] = {}
     total_steps = 0
     simulation_step_seconds = 0.0
+    command_roundtrip_seconds: list[float] = []
+    dt = float(config["simulation"]["dt"])
     path_signature = None
     while True:
         if live_render and visualizer is not None and total_steps % render_every == 0:
@@ -283,18 +312,20 @@ def _run_remote_slot(
             )
 
         state_before = state
-        connection.send(
-            {
-                "type": "state",
-                "step": total_steps,
-                "state": state_before,
-                "goal_pose": goal_pose,
-                "dynamic_obstacles": sim.get_dynamic_obstacles(),
-            }
-        )
+        state_payload = {
+            "type": "state",
+            "step": total_steps,
+            "state": state_before,
+            "goal_pose": goal_pose,
+            "dynamic_obstacles": sim.get_dynamic_obstacles(),
+        }
+        command_started = time.perf_counter()
+        connection.send(state_payload)
         response = connection.receive()
+        command_seconds = time.perf_counter() - command_started
         if response.get("type") != "command":
             raise RuntimeError(f"Expected command response, got {response}")
+        command_roundtrip_seconds.append(command_seconds)
         if "planned_path" in response or "path" in response:
             sim.planned_path = path_from_response(response)
             final_path_points = path_points_from_response(response)
@@ -342,6 +373,11 @@ def _run_remote_slot(
                 state_before=state_before,
                 state_after=state,
                 info=info,
+                command_latency_ms=command_seconds * 1000.0,
+                command_latency_source=COMMAND_LATENCY_SOURCE,
+                simulation_dt_seconds=dt,
+                command_deadline_ms=dt * 1000.0,
+                command_deadline_missed=command_seconds > dt,
             )
         total_steps += 1
         if info["done"]:
@@ -387,6 +423,9 @@ def _run_remote_slot(
         "plan_seconds": plan_seconds,
         "initial_planning_latency_ms": planning_diagnostics.get("planning_time_ms"),
         "initial_planning_diagnostics": planning_diagnostics,
+        "planner_configuration": planning_diagnostics.get("planner_configuration"),
+        "simulation_configuration": dict(config["simulation"]),
+        **command_latency_metrics(command_roundtrip_seconds, dt),
         "episode_duration_seconds": episode_duration_seconds,
         "episode_wall_clock_seconds": episode_duration_seconds,
         "wall_clock_execution_seconds": episode_duration_seconds,
@@ -431,14 +470,21 @@ def _run_remote_slot(
 def launch_adas_stack(stack: AdasStackSpec, host: str, port: int) -> subprocess.Popen:
     """Start the selected C++ ADAS stack."""
 
-    if not stack.executable.exists():
+    executable = resolve_adas_executable(stack.executable)
+    if not executable.exists():
         raise FileNotFoundError(
-            f"ADAS stack executable not found: {stack.executable}\n"
+            "ADAS stack executable not found.\n"
+            f"Configured: {stack.executable}\n"
+            f"Resolved: {executable}\n"
             "Build it first, for example:\n"
             "  cmake -S . -B build\n"
             "  cmake --build build --config Release"
         )
-    command = stack.command(host=host, port=port)
+    replacements = {"host": host, "port": str(port)}
+    command = [
+        str(executable),
+        *[arg.format(**replacements) for arg in stack.args],
+    ]
     print(f"Launching ADAS stack '{stack.stack_id}': {' '.join(command)}", flush=True)
     return subprocess.Popen(command)
 
