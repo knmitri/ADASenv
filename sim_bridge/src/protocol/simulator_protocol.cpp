@@ -249,7 +249,7 @@ std::string ready_response(
     const std::vector<parking_adas::Waypoint>& path,
     const parking_adas::PlanningDiagnostics& diagnostics
 ) {
-    return Json{
+    Json response{
         {"type", "ready"},
         {"planned_path", path_array(path)},
         {"planning_diagnostics", {
@@ -263,7 +263,14 @@ std::string ready_response(
             {"reeds_shepp_connector",
                 connector_diagnostics_json(diagnostics.reeds_shepp_connector)},
         }},
-    }.dump();
+    };
+    const auto& lattice = diagnostics.state_lattice;
+    if (!lattice.termination.empty()) {
+        response["planning_diagnostics"]["state_lattice"] = {{"templates_generated", lattice.templates_generated},
+            {"edges_checked", lattice.edges_checked}, {"edges_rejected", lattice.edges_rejected},
+            {"termination", lattice.termination}};
+    }
+    return response.dump();
 }
 
 std::string command_response(

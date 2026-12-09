@@ -1,0 +1,14 @@
+{
+  "experiment_id": "state-lattice-vs-hybrid-astar",
+  "mode": "component",
+  "component": "path_planner",
+  "scenario_suite": "all",
+  "scenarios": ["empty_perpendicular", "empty_parallel", "parallel_end_slot", "parallel_tight_between_two_cars", "perpendicular_bollard_at_entrance", "angled_60_between_two_cars"],
+  "deadline_ms": 6000,
+  "repetitions": 3,
+  "warmups": 1,
+  "variants": [
+    {"id": "hybrid_astar", "planner": "hybrid_astar", "planner_config": {"position_bin": 0.35, "heading_bin": 0.2617993877991494, "max_expanded_nodes": 15000, "time_limit_ms": 750}},
+    {"id": "state_lattice", "planner": "state_lattice", "planner_config": {"position_resolution_m": 0.35, "heading_bins": 24, "primitive_length_m": 1.5, "steering_fractions": [-1, -0.5, 0, 0.5, 1], "max_expanded_nodes": 15000, "time_limit_ms": 750, "gear_change_cost": 4}}
+  ]
+}

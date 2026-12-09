@@ -54,6 +54,7 @@ add_library(
   reference_adas_stacks/core/src/planning/trajectory_optimizer.cpp
   reference_adas_stacks/src/reeds_shepp_local/reeds_shepp_local_planner.cpp
   reference_adas_stacks/src/hybrid_astar/hybrid_a_star.cpp
+  reference_adas_stacks/src/state_lattice/state_lattice.cpp
 )
 
 target_include_directories(
@@ -127,6 +128,11 @@ add_executable(reeds_shepp_comparison_test tests/cpp/reeds_shepp_comparison_test
 target_link_libraries(reeds_shepp_comparison_test PRIVATE reference_parking_stack)
 add_test(NAME reeds_shepp_comparison_test COMMAND reeds_shepp_comparison_test)
 
+add_executable(state_lattice_test tests/cpp/state_lattice_test.cpp sim_bridge/src/cli.cpp)
+target_include_directories(state_lattice_test PRIVATE sim_bridge/include)
+target_link_libraries(state_lattice_test PRIVATE reference_parking_stack)
+add_test(NAME state_lattice_test COMMAND state_lattice_test)
+
 add_executable(
   bridge_protocol_test
   tests/cpp/bridge_protocol_test.cpp
@@ -192,6 +198,7 @@ set(
   functional_components_test
   reeds_shepp_verification_test
   reeds_shepp_comparison_test
+  state_lattice_test
   bridge_protocol_test
   tcp_client_framing_test
 )

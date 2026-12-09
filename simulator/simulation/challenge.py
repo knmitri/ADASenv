@@ -35,6 +35,7 @@ def scenario_artifacts_for_suite(suite: str) -> tuple[Path, ...]:
     suites = {
         "smoke": SMOKE_SCENARIO_ARTIFACTS,
         "benchmark": BENCHMARK_SCENARIO_ARTIFACTS,
+        "lattice": (SCENARIO_DIR / "lattice" / "lattice_offset_obstacle.json",),
         "all": SMOKE_SCENARIO_ARTIFACTS + BENCHMARK_SCENARIO_ARTIFACTS,
     }
     try:

@@ -11,3 +11,5 @@ describes one boundary and links to the others where they meet.
   experiments, and rendering.
 - [ADAS parking benchmark](ADAS_PARKING_BENCHMARK.md): reproducible planner
   comparisons, metrics, and output artifacts.
+- [State Lattice planner](STATE_LATTICE.md): exact-state search, primitive
+  generation, configuration, and comparison with Hybrid A*.

@@ -2,9 +2,11 @@ import json
 
 import pytest
 
-from simulator.benchmark_experiments import resolve_manifest, run_manifest
+from simulator.benchmark_experiments import classify_planning_result, resolve_manifest, run_manifest
 from simulator.benchmark_reporting import minimum_clearance, report
 from simulator.simulation import AudiA5
+from simulator.simulation.challenge import scenario_artifacts_for_suite
+from simulator.simulation.scenarios import load_parking_scenario
 
 
 def manifest():
@@ -48,3 +50,28 @@ def test_clearance_detects_obstacle_between_waypoints():
     assert minimum_clearance(path, AudiA5(), []) is None
     assert minimum_clearance(path, AudiA5(), [[[5, -.1], [5.1, -.1], [5.1, .1], [5, .1]]]) == 0
     assert minimum_clearance(path, AudiA5(), [[[5, 2], [5.1, 2], [5.1, 3], [5, 3]]]) == pytest.approx(1.07)
+
+
+def test_state_lattice_manifest_settings_and_isolated_scenario():
+    settings = {"heading_bins": 24, "steering_fractions": [-1, 0, 1], "reverse_cost_per_m": 0}
+    variant = {"id": "lattice", "planner": "state_lattice", "planner_config": settings}
+    spec = {"experiment_id": "lattice", "mode": "component", "variants": [variant]}
+    _, _, _, variants, _ = resolve_manifest(spec, {})
+    args = variants[0]["planner_args"]
+    assert args[args.index("--planner-steering-fractions") + 1] == "-1.0,0.0,1.0"
+    settings["heading_bins"] = 2
+    with pytest.raises(ValueError, match="heading_bins"):
+        resolve_manifest(spec, {})
+    (artifact,) = scenario_artifacts_for_suite("lattice")
+    assert artifact not in scenario_artifacts_for_suite("all")
+    scenario = load_parking_scenario(artifact)
+    assert scenario.scenario_id == "lattice_offset_obstacle"
+    assert [obj.object_type for obj in scenario.get_parked_cars()] == ["bollard"]
+
+
+def test_returned_component_budget_failure_is_an_observed_outcome():
+    diagnostics = {"time_limited": True, "planning_time_ms": 750.01, "solution_found": False}
+    assert classify_planning_result(diagnostics, False, 6000, "component") == (
+        "failure", False, "planning_deadline")
+    assert classify_planning_result(diagnostics, False, 6000, "connector") == (
+        "incomplete", None, "planning_deadline")

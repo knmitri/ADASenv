@@ -30,7 +30,9 @@ result collection quickly. Raise the cap for parking success comparisons.
   endpoint tolerances are 0.015 m and 0.01 rad. A deadline hit is incomplete even
   if a candidate was returned; raw diagnostics and the path are retained.
 - **Component:** `path_planner` invokes a C++ planner directly without the
-  tracker or TCP. `tracker` uses stack catalog entries and checks that the
+  tracker or TCP. A returned planner deadline is an observed component failure;
+  a missing response at the subprocess watchdog is incomplete.
+  `tracker` uses stack catalog entries and checks that the
   executable and arguments other than tracker ID match. Additional generators
   and optimizers need a selectable adapter before they can be benchmarked.
 - **Closed loop:** variants select stack catalog IDs, retaining each stack's
@@ -43,7 +45,8 @@ result collection quickly. Raise the cap for parking success comparisons.
 `scenarios` optionally selects scenario IDs from `scenario_suite`; by default
 all are included. `vehicle` overrides geometry or limits with SI values.
 Hybrid A* variants can supply `planner_config` for position/heading bins, node
-budget and internal time limit. `repetitions` and `warmups` are per variant and
+budget and internal time limit. See [State Lattice](STATE_LATTICE.md) for its
+configuration and paired benchmark manifests. `repetitions` and `warmups` are per variant and
 scenario. The stack catalog and Release build directory can be overridden on
 the command line. In closed loop the catalog determines the executable; check
 its fingerprint rather than assuming it came from the supplied build directory.

@@ -108,25 +108,23 @@ ReedsSheppCandidateScore ReedsSheppConnector::score_candidate(
     return score;
 }
 
-ReedsSheppRejectionReason ReedsSheppConnector::validate_candidate(
+ReedsSheppRejectionReason sample_swept_path(
     const ReedsSheppPath& candidate, const Pose& start, int initial_direction,
     double turning_radius, const PlanningContext& context,
-    const ReedsSheppComparisonOptions& options, const Clock::time_point& deadline,
-    std::vector<Waypoint>& result) const {
+    double max_footprint_motion_m, const Clock::time_point& deadline,
+    std::vector<Waypoint>& result) {
     result.clear();
-    validate_options(options);
     if (Clock::now() >= deadline) return Reason::DeadlineExpired;
     const auto& request = context.request();
     const auto& vehicle = request.vehicle;
-    if (!finite_pose(start) || !finite_pose(request.goal) ||
-        !nonnegative(request.goal_heading_tolerance) ||
+    if (!finite_pose(start) || !positive(max_footprint_motion_m) ||
         !positive(turning_radius) || !positive(vehicle.wheelbase) ||
         !nonnegative(vehicle.max_steering_angle) || vehicle.max_steering_angle >= kHalfPi ||
         !std::isfinite(1.0 / turning_radius) ||
         std::atan(vehicle.wheelbase / turning_radius) > vehicle.max_steering_angle + 1e-12 ||
         initial_direction < -1 || initial_direction > 1) return Reason::InvalidCandidate;
     try {
-        score_candidate(candidate, 0.0);
+        ReedsSheppConnector::score_candidate(candidate, 0.0);
     } catch (const std::invalid_argument&) {
         return Reason::InvalidCandidate;
     }
@@ -148,7 +146,7 @@ ReedsSheppRejectionReason ReedsSheppConnector::validate_candidate(
     std::vector<Waypoint> sampled{{start.x, start.y,
         first_direction == 0 ? (initial_direction < 0 ? -1 : 1) : first_direction, start.yaw}};
     const auto outcome = sample_path(candidate, start, turning_radius, footprint_radius,
-        options.max_footprint_motion_m, deadline,
+        max_footprint_motion_m, deadline,
         [&](const Pose& from, const Pose& to, int direction, double curvature, double step) {
             if (checker.is_swept_collision(from, to, step, std::abs(curvature) * step)) {
                 return Reason::SweptCollision;
@@ -164,6 +162,25 @@ ReedsSheppRejectionReason ReedsSheppConnector::validate_candidate(
         });
     if (outcome != Reason::Accepted) return outcome;
     if (Clock::now() >= deadline) return Reason::DeadlineExpired;
+    result = std::move(sampled);
+    return Reason::Accepted;
+}
+
+ReedsSheppRejectionReason ReedsSheppConnector::validate_candidate(
+    const ReedsSheppPath& candidate, const Pose& start, int initial_direction,
+    double turning_radius, const PlanningContext& context,
+    const ReedsSheppComparisonOptions& options, const Clock::time_point& deadline,
+    std::vector<Waypoint>& result) const {
+    result.clear();
+    validate_options(options);
+    const auto& request = context.request();
+    if (!finite_pose(request.goal) || !nonnegative(request.goal_heading_tolerance)) {
+        return Reason::InvalidCandidate;
+    }
+    std::vector<Waypoint> sampled;
+    const auto outcome = sample_swept_path(candidate, start, initial_direction, turning_radius,
+        context, options.max_footprint_motion_m, deadline, sampled);
+    if (outcome != Reason::Accepted) return outcome;
     const auto& last = sampled.back();
     if (std::hypot(last.x - request.goal.x, last.y - request.goal.y) >
             options.endpoint_position_tolerance_m ||

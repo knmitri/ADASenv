@@ -32,3 +32,6 @@ artifacts/scenarios/smoke/*
 !artifacts/scenarios/benchmark/
 artifacts/scenarios/benchmark/*
 !artifacts/scenarios/benchmark/*.json
+!artifacts/scenarios/lattice/
+artifacts/scenarios/lattice/*
+!artifacts/scenarios/lattice/*.json

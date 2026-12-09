@@ -45,6 +45,13 @@ enum class ReedsSheppRejectionReason {
 
 const char* to_string(ReedsSheppRejectionReason reason);
 
+// Shared continuous-arc collision checking and waypoint sampling, without a
+// terminal goal test. Includes the start pose, and clears output on rejection.
+ReedsSheppRejectionReason sample_swept_path(
+    const ReedsSheppPath& candidate, const Pose& start, int initial_direction,
+    double turning_radius, const PlanningContext& context, double max_footprint_motion_m,
+    const std::chrono::steady_clock::time_point& deadline, std::vector<Waypoint>& result);
+
 struct ReedsSheppGenerationResult {
     std::vector<ReedsSheppPath> candidates;
     int combinations_attempted = 0;

@@ -188,6 +188,13 @@ struct PlanningDiagnostics {
     bool solution_found = false;
     bool partial_plan = false;
     ReedsSheppConnectorDiagnostics reeds_shepp_connector;
+    // Populated only by State Lattice; kept separate from generic expansions.
+    struct LatticeWork {
+        int templates_generated = 0;
+        int edges_checked = 0;
+        int edges_rejected = 0;
+        std::string termination;
+    } state_lattice;
 };
 
 struct CommandDiagnostics {

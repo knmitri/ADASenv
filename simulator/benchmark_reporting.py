@@ -52,7 +52,8 @@ def minimum_clearance(path, vehicle, obstacles):
     return best
 
 
-METRICS = ("planning_time_ms", "path_length_m", "gear_changes", "minimum_clearance_m")
+COMPUTE_METRICS = ("planning_time_ms", "expanded_nodes", "lattice_edges_checked")
+METRICS = (*COMPUTE_METRICS, "path_length_m", "gear_changes", "minimum_clearance_m")
 
 
 def _values(rows, metric):
@@ -79,7 +80,7 @@ def aggregate(metadata, trials):
                 failure_breakdown=json.dumps(dict(sorted(failures.items()))))
             for metric in METRICS:
                 # Time includes every returned measurement; path quality describes successful paths only.
-                values = _values(selected if metric == "planning_time_ms" else
+                values = _values(selected if metric in COMPUTE_METRICS else
                                  [r for r in selected if r["status"] == "success"], metric)
                 result.update({f"{metric}_{key}": value for key, value in {
                     "count": len(values), "mean": float(np.mean(values)) if values else None,
@@ -127,7 +128,7 @@ def report(directory: Path, *, plots=True):
     def cell(value):
         return "—" if value is None else f"{value:.3f}" if isinstance(value, float) else str(value).replace("|", "\\|").replace("\n", " ")
     names = ["scenario_id", "variant_id", "expected", "incomplete", "success_rate", "planning_time_ms_mean",
-             "planning_time_ms_median", "planning_time_ms_p95", "planning_time_ms_p99", "path_length_m_median",
+             "planning_time_ms_median", "planning_time_ms_p95", "planning_time_ms_p99", "expanded_nodes_median", "path_length_m_median",
              "gear_changes_median", "minimum_clearance_m_median", "failure_breakdown"]
     content = [f"# {cell(metadata['experiment_id'])}", "", f"Mode: {metadata['mode']}; "
         f"journaled trials (including warmups): {len(trials)}/{metadata['expected_trials']}.", "",

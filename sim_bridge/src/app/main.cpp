@@ -12,6 +12,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "parking_adas/common/math.hpp"
 #include "parking_adas/planning/path_planner.hpp"
 #include "parking_adas/planning/planning_context.hpp"
 #include "parking_adas/planning/reeds_shepp_connector.hpp"
@@ -25,26 +26,28 @@ namespace sim_bridge {
 namespace {
 
 std::unique_ptr<parking_adas::PathPlanner> configured_planner(
-    const std::string& planner_id, const parking_adas::HybridAStarConfig& config) {
-    if (planner_id == "hybrid_astar") {
-        return std::make_unique<parking_adas::HybridAStarPlanner>(config);
-    }
-    return parking_adas::make_path_planner(planner_id);
-}
-
-nlohmann::json planner_configuration(
-    const std::string& planner_id, const parking_adas::HybridAStarConfig& config,
-    int argc, char** argv) {
-    nlohmann::json result = {{"planner_id", planner_id},
-                             {"cli_arguments", nlohmann::json::array()}};
+    const std::string& planner_id, int argc, char** argv, nlohmann::json& result) {
+    result = {{"planner_id", planner_id}, {"cli_arguments", nlohmann::json::array()}};
     for (int i = 1; i < argc; ++i) result["cli_arguments"].push_back(argv[i]);
+    if (planner_id == "state_lattice") {
+        const auto config = parse_lattice_config(argc, argv);
+        result.update(nlohmann::json{{"position_resolution_m", config.position_resolution_m},
+            {"heading_bins", config.heading_bins}, {"heading_resolution_rad", 2 * parking_adas::kPi / config.heading_bins},
+            {"primitive_length_m", config.primitive_length_m}, {"steering_fractions", config.steering_fractions},
+            {"max_expanded_nodes", config.max_expanded_nodes}, {"time_limit_ms", config.time_limit_ms},
+            {"reverse_cost_per_m", config.reverse_cost_per_m}, {"gear_change_cost", config.gear_change_cost},
+            {"steering_cost_per_rad", config.steering_cost_per_rad}});
+        return std::make_unique<parking_adas::StateLatticePlanner>(config);
+    }
+    const auto config = parse_planner_config(argc, argv, planner_id);
     if (planner_id == "hybrid_astar") {
         result["position_bin_m"] = config.position_bin;
         result["heading_bin_rad"] = config.heading_bin;
         result["max_expanded_nodes"] = config.max_expanded_nodes;
         result["time_limit_ms"] = config.time_limit_ms;
+        return std::make_unique<parking_adas::HybridAStarPlanner>(config);
     }
-    return result;
+    return parking_adas::make_path_planner(planner_id);
 }
 
 // App-layer enrichment keeps protocol serializers and shared domain types unchanged.
@@ -81,11 +84,11 @@ int run_tcp_client(int argc, char** argv) {
     }
     const std::string planner_id = arg_value(argc, argv, "--path-planner", "hybrid_astar");
     const std::string tracker_id = arg_value(argc, argv, "--trajectory-tracker", "pure_pursuit");
-    const auto config = parse_planner_config(argc, argv, planner_id);
-    const auto configuration = planner_configuration(planner_id, config, argc, argv);
+    nlohmann::json configuration;
+    auto planner = configured_planner(planner_id, argc, argv, configuration);
 
     parking_adas::ParkingAdasStack stack(
-        configured_planner(planner_id, config),
+        std::move(planner),
         parking_adas::make_trajectory_tracker(tracker_id));
     TcpClient client(max_frame_size);
     client.connect_to(host, port);
@@ -206,9 +209,8 @@ int run_connector_once() {
 
 int run_plan_once(int argc, char** argv) {
     const std::string planner_id = arg_value(argc, argv, "--path-planner", "hybrid_astar");
-    const auto config = parse_planner_config(argc, argv, planner_id);
-    const auto configuration = planner_configuration(planner_id, config, argc, argv);
-    std::unique_ptr<parking_adas::PathPlanner> planner = configured_planner(planner_id, config);
+    nlohmann::json configuration;
+    auto planner = configured_planner(planner_id, argc, argv, configuration);
 
     std::string request_json;
     if (!std::getline(std::cin, request_json)) {

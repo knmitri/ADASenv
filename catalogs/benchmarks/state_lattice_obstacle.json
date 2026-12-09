@@ -1,0 +1,12 @@
+{
+  "experiment_id": "state-lattice-offset-obstacle",
+  "mode": "component",
+  "scenario_suite": "lattice",
+  "deadline_ms": 6000,
+  "repetitions": 3,
+  "warmups": 1,
+  "variants": [
+    {"id": "hybrid_astar", "planner": "hybrid_astar", "planner_config": {"time_limit_ms": 750}},
+    {"id": "state_lattice", "planner": "state_lattice", "planner_config": {"time_limit_ms": 750}}
+  ]
+}

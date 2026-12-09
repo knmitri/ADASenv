@@ -13,6 +13,13 @@
       "description": "Direct Reeds-Shepp local-planner reference wrapped by the TCP JSON simulator bridge.",
       "executable": "build/Release/tcp_json_sim_bridge.exe",
       "args": ["--tcp-client", "--path-planner", "reeds_shepp_local", "--trajectory-tracker", "pure_pursuit", "--host", "{host}", "--port", "{port}"]
+    },
+    {
+      "id": "state_lattice",
+      "name": "State Lattice Parking Stack",
+      "description": "Exact pose-lattice search with swept motion primitives and pure pursuit tracking.",
+      "executable": "build/Release/tcp_json_sim_bridge.exe",
+      "args": ["--tcp-client", "--path-planner", "state_lattice", "--trajectory-tracker", "pure_pursuit", "--host", "{host}", "--port", "{port}"]
     }
   ]
 }

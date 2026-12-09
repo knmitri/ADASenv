@@ -123,10 +123,35 @@ def resolve_manifest(manifest, stack_catalog):
             raise ValueError(f"unknown stack: {variant.get('stack')}")
         if mode != "connector":
             tuning = variant.get("planner_config", {})
-            keys(tuning, {"position_bin", "heading_bin", "max_expanded_nodes", "time_limit_ms"}, "planner_config")
-            resolved["planner_args"] = [part for key, value in sorted(tuning.items()) for part in
-                ("--planner-" + key.replace("_", "-"), str(integer(value, key) if key in
-                    {"max_expanded_nodes", "time_limit_ms"} else number(value, key, strict=True)))]
+            planner = variant.get("planner")
+            if planner is None:
+                stack_args = stack_catalog[variant["stack"]].args
+                if "--path-planner" in stack_args and stack_args.index("--path-planner") + 1 < len(stack_args):
+                    planner = stack_args[stack_args.index("--path-planner") + 1]
+            integer_keys = {"max_expanded_nodes", "time_limit_ms"}
+            costs = {"reverse_cost_per_m", "gear_change_cost", "steering_cost_per_rad"}
+            if planner == "state_lattice":
+                integer_keys |= {"heading_bins"}
+                allowed_config = integer_keys | costs | {"position_resolution_m", "primitive_length_m", "steering_fractions"}
+            else:
+                allowed_config = integer_keys | {"position_bin", "heading_bin"}
+            keys(tuning, allowed_config, "planner_config")
+            resolved["planner_args"] = []
+            for key, value in sorted(tuning.items()):
+                if key == "steering_fractions":
+                    if not isinstance(value, list) or not 1 <= len(value) <= 25:
+                        raise ValueError("steering_fractions must contain 1–25 numbers in [-1, 1]")
+                    fractions = [number(f, key, minimum=-1.0) for f in value]
+                    if any(f > 1 for f in fractions):
+                        raise ValueError("steering fractions must be in [-1, 1]")
+                    text = ",".join(map(str, fractions))
+                elif key == "heading_bins":
+                    text = str(integer(value, key, 4, 360))
+                elif key in integer_keys:
+                    text = str(integer(value, key))
+                else:
+                    text = str(number(value, key, strict=key not in costs))
+                resolved["planner_args"].extend(("--planner-" + key.replace("_", "-"), text))
         variants.append(resolved)
     if mode == "connector":
         matched = [{k: v for k, v in variant.items() if k not in {"id", "implementation"}} for variant in variants]
@@ -278,14 +303,14 @@ def run_trial(row, config, artifact, variant, mode, closed, executable, deadline
                 valid = diagnostics["solution_found"]  # Do not silently add simulator validation to native mode.
             else:
                 valid = diagnostics["solution_found"] and measure_path(path, sim)["path_valid"]
-            late = diagnostics["time_limited"] or diagnostics["planning_time_ms"] > deadline_ms
-            success = bool(valid) if not late else None
-            status = "incomplete" if late else "success" if success else "failure"
-            reason = "planning_deadline" if late else None if success else "invalid_path" if diagnostics["solution_found"] else "no_solution"
+            status, success, reason = classify_planning_result(diagnostics, valid, deadline_ms, mode)
         row.update(path=path, planner_diagnostics=diagnostics,
             planner_configuration=diagnostics.get("planner_configuration"),
             planning_time_ms=diagnostics.get("planning_time_ms"), status=status, success=success,
             failure_kind=reason, failure_reason=reason)
+        if mode != "connector":
+            row["expanded_nodes"] = diagnostics.get("expanded_nodes")
+            row["lattice_edges_checked"] = diagnostics.get("state_lattice", {}).get("edges_checked")
         detail = row.get("connector_diagnostics", {})
         row["path_length_m"] = detail.get("path_length_m", sum(math.hypot(b["x"]-a["x"], b["y"]-a["y"])
             for a, b in zip(path, path[1:])) if path else None)
@@ -294,6 +319,20 @@ def run_trial(row, config, artifact, variant, mode, closed, executable, deadline
         row["minimum_clearance_m"] = minimum_clearance(path, car, obstacles)
     finally:
         sim.close()
+
+
+def classify_planning_result(diagnostics, valid, deadline_ms, mode):
+    late = diagnostics["time_limited"] or diagnostics["planning_time_ms"] > deadline_ms
+    if late:
+        # A returned planner-budget outcome is observed. A missing bridge response
+        # is caught by the journal as incomplete; retain connector-mode semantics.
+        if mode == "component":
+            return "failure", False, "planning_deadline"
+        return "incomplete", None, "planning_deadline"
+    if valid:
+        return "success", True, None
+    termination = diagnostics.get("state_lattice", {}).get("termination")
+    return "failure", False, "invalid_path" if diagnostics["solution_found"] else termination or "no_solution"
 
 
 def main(argv=None):

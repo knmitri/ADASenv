@@ -1,0 +1,14 @@
+{
+  "goal_slot_index": 1,
+  "objects": [
+    {"object_id": "aisle_bollard", "object_type": "bollard", "x": 5.5, "y": 1.0, "heading": 0.0, "length": 0.45, "width": 0.45}
+  ],
+  "parking_lot": {
+    "aisle_width": 8.0, "cols": 1, "gap_between_slots": 0.0,
+    "layout": "single_side", "lot_length": 20.0, "lot_width": 15.0,
+    "origin_x": 10.0, "origin_y": 0.0, "rows": 4,
+    "slot_length": 5.0, "slot_width": 3.0, "slot_orientation_deg": 90.0
+  },
+  "scenario_id": "lattice_offset_obstacle",
+  "type": "parking"
+}
