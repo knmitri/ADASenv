@@ -49,6 +49,7 @@ add_library(
   reference_adas_stacks/core/src/planning/planning_context.cpp
   reference_adas_stacks/core/src/planning/reeds_shepp_connector.cpp
   reference_adas_stacks/core/src/planning/reeds_shepp_analytic.cpp
+  reference_adas_stacks/core/src/planning/reeds_shepp_comparison.cpp
   reference_adas_stacks/core/src/planning/trajectory_generator.cpp
   reference_adas_stacks/core/src/planning/trajectory_optimizer.cpp
   reference_adas_stacks/src/reeds_shepp_local/reeds_shepp_local_planner.cpp
@@ -122,6 +123,10 @@ target_link_libraries(reeds_shepp_verification_test PRIVATE reference_parking_st
 target_compile_features(reeds_shepp_verification_test PRIVATE cxx_std_17)
 add_test(NAME reeds_shepp_verification_test COMMAND reeds_shepp_verification_test)
 
+add_executable(reeds_shepp_comparison_test tests/cpp/reeds_shepp_comparison_test.cpp)
+target_link_libraries(reeds_shepp_comparison_test PRIVATE reference_parking_stack)
+add_test(NAME reeds_shepp_comparison_test COMMAND reeds_shepp_comparison_test)
+
 add_executable(
   bridge_protocol_test
   tests/cpp/bridge_protocol_test.cpp
@@ -186,6 +191,7 @@ set(
   planner_config_test
   functional_components_test
   reeds_shepp_verification_test
+  reeds_shepp_comparison_test
   bridge_protocol_test
   tcp_client_framing_test
 )

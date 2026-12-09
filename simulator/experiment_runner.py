@@ -88,12 +88,23 @@ class JsonLineConnection:
             raise
         self.reader = reader
         self.writer = writer
+        self.deadline: float | None = None
+
+    def _apply_deadline(self) -> None:
+        if self.deadline is None:
+            return
+        remaining = self.deadline - time.perf_counter()
+        if remaining <= 0:
+            raise TimeoutError("closed-loop execution deadline expired")
+        self.sock.settimeout(remaining)
 
     def send(self, payload: dict[str, Any]) -> None:
+        self._apply_deadline()
         self.writer.write(json.dumps(to_jsonable(payload), separators=(",", ":")) + "\n")
         self.writer.flush()
 
     def receive(self) -> dict[str, Any]:
+        self._apply_deadline()
         line = self.reader.readline()
         if not line:
             raise ConnectionError("Remote ADAS stack closed the TCP connection.")
@@ -175,6 +186,17 @@ def vehicle_as_dict(vehicle: AudiA5) -> dict[str, float]:
 
 def path_from_response(response: dict[str, Any]) -> list[tuple[float, float]]:
     return [(point["x"], point["y"]) for point in path_points_from_response(response)]
+
+
+def configured_vehicle(overrides: dict[str, float] | None = None) -> AudiA5:
+    vehicle = AudiA5()
+    geometry = {"length", "width", "wheelbase", "front_overhang", "rear_overhang"}
+    for key, value in (overrides or {}).items():
+        setattr(vehicle, ("_" if key in geometry else "") + key.upper(), value)
+    if overrides and "length" not in overrides:
+        vehicle._LENGTH = vehicle.wheelbase + vehicle._FRONT_OVERHANG + vehicle._REAR_OVERHANG
+    vehicle.max_steer = vehicle.MAX_STEERING_ANGLE
+    return vehicle
 
 
 def reset_payload_for_simulation(
@@ -264,7 +286,7 @@ def _run_remote_slot(
     trace_dir: Path | None,
     cleanup: ExitStack,
 ) -> dict[str, Any]:
-    vehicle = AudiA5()
+    vehicle = configured_vehicle(config.get("benchmark_vehicle"))
     sim = ParkingSimulationEnvironment(vehicle=vehicle, config=config, scenario=scenario)
     cleanup.callback(sim.close)
     sim.render_enabled = False
@@ -299,6 +321,8 @@ def _run_remote_slot(
     command_roundtrip_seconds: list[float] = []
     dt = float(config["simulation"]["dt"])
     path_signature = None
+    replan_events = 0
+    collision_ticks = 0
     while True:
         if live_render and visualizer is not None and total_steps % render_every == 0:
             visualizer.render(
@@ -326,6 +350,7 @@ def _run_remote_slot(
         if response.get("type") != "command":
             raise RuntimeError(f"Expected command response, got {response}")
         command_roundtrip_seconds.append(command_seconds)
+        replan_events += response.get("command_diagnostics", {}).get("replanned") is True
         if "planned_path" in response or "path" in response:
             sim.planned_path = path_from_response(response)
             final_path_points = path_points_from_response(response)
@@ -355,6 +380,7 @@ def _run_remote_slot(
 
         simulation_step_start = time.perf_counter()
         state, info = sim.step(acceleration, steering)
+        collision_ticks += bool(info.get("collision"))
         simulation_step_seconds += time.perf_counter() - simulation_step_start
         if trace is not None:
             trace_response = {
@@ -424,6 +450,10 @@ def _run_remote_slot(
         "initial_planning_latency_ms": planning_diagnostics.get("planning_time_ms"),
         "initial_planning_diagnostics": planning_diagnostics,
         "planner_configuration": planning_diagnostics.get("planner_configuration"),
+        "replan_events": replan_events,
+        "collision_ticks": collision_ticks,
+        "distance_travelled_m": sum(math.hypot(x1-x0, y1-y0)
+            for (x0, y0), (x1, y1) in zip(sim.trajectory, sim.trajectory[1:])),
         "simulation_configuration": dict(config["simulation"]),
         **command_latency_metrics(command_roundtrip_seconds, dt),
         "episode_duration_seconds": episode_duration_seconds,
@@ -507,7 +537,7 @@ def _run_experiment(
     process_holder: list[subprocess.Popen | None],
     socket_holder: list[socket.socket | None],
 ) -> int:
-    config = get_config()
+    config = getattr(args, "benchmark_config", None) or get_config()
     config["simulation"] = dict(config["simulation"])
     if args.max_steps is not None:
         config["simulation"]["max_episode_steps"] = args.max_steps
@@ -519,7 +549,8 @@ def _run_experiment(
     )
     scenario_paths = [path.resolve() for path in selected_artifacts]
     base_scenarios = [load_parking_scenario(path) for path in scenario_paths]
-    vehicle_for_fit = AudiA5()
+    vehicle_for_fit = configured_vehicle(config.get("benchmark_vehicle"))
+    deadline = getattr(args, "benchmark_deadline", None)
     process_spawn_seconds = None
     launch_started = None
     with socket.create_server((args.host, args.port), reuse_port=False) as server:
@@ -547,6 +578,7 @@ def _run_experiment(
         print(f"ADAS stack connected from {address[0]}:{address[1]}", flush=True)
         client_socket.settimeout(args.socket_timeout)
         connection = JsonLineConnection(client_socket)
+        connection.deadline = deadline
         handshake_started = time.perf_counter()
         connection.send(
             {

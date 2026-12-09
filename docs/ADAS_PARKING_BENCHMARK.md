@@ -1,5 +1,68 @@
 # ADAS Parking Benchmark
 
+## Manifest-driven comparisons
+
+Use the `simulator.benchmark_experiments` module for new experiments. The
+existing `simulator.benchmark` and experiment runner commands remain available.
+Build the Release bridge first. On Windows with MinGW, make sure the compiler's
+runtime DLL directory is on the invoking shell's `PATH`. From the repository
+root, example commands are:
+
+```text
+python -m simulator.benchmark_experiments run catalogs/benchmarks/connector_smoke.json
+python -m simulator.benchmark_experiments run catalogs/benchmarks/connector_native_smoke.json
+python -m simulator.benchmark_experiments run catalogs/benchmarks/component_benchmark.json
+python -m simulator.benchmark_experiments run catalogs/benchmarks/closed_loop_smoke.json
+python -m simulator.benchmark_experiments report <run-directory>
+```
+
+These are demonstrations with one measured repetition, not performance studies.
+The closed-loop example intentionally caps the episode at 20 steps to exercise
+result collection quickly. Raise the cap for parking success comparisons.
+
+- **Connector:** variants select `analytical` or `numerical`, and either
+  `shared` validation with `length` or `length_plus_gear_changes`, or `native`
+  validation with the `native` objective. Keep native and shared runs separate.
+  Shared variants receive equal generation and selection allocations (half the
+  wall budget each, rounded down for generation). `clearance_m`,
+  `max_footprint_motion_m` (shared only), and `initial_direction` are matched
+  across variants. Direction zero is supported only in shared mode. The shared
+  endpoint tolerances are 0.015 m and 0.01 rad. A deadline hit is incomplete even
+  if a candidate was returned; raw diagnostics and the path are retained.
+- **Component:** `path_planner` invokes a C++ planner directly without the
+  tracker or TCP. `tracker` uses stack catalog entries and checks that the
+  executable and arguments other than tracker ID match. Additional generators
+  and optimizers need a selectable adapter before they can be benchmarked.
+- **Closed loop:** variants select stack catalog IDs, retaining each stack's
+  native replanning and control. The execution deadline bounds socket exchanges
+  and the episode step cap remains independent. Planning time is the C++ initial
+  planning compute diagnostic; transport roundtrips are stored separately in
+  the episode payload. A failed parking outcome is distinct from an interrupted
+  trial. Episode results include distance, collision ticks and reported replans.
+
+`scenarios` optionally selects scenario IDs from `scenario_suite`; by default
+all are included. `vehicle` overrides geometry or limits with SI values.
+Hybrid A* variants can supply `planner_config` for position/heading bins, node
+budget and internal time limit. `repetitions` and `warmups` are per variant and
+scenario. The stack catalog and Release build directory can be overridden on
+the command line. In closed loop the catalog determines the executable; check
+its fingerprint rather than assuming it came from the supplied build directory.
+
+Each run saves effective settings and provenance in a metadata JSON document
+and appends trial records to a JSONL journal. The report command reads only
+these saved inputs and regenerates tables and plots (use `--no-plots` for tables
+only). Rates count all scheduled measurements; missing, incomplete and failed
+runs are visible separately. Path length is exact segment length for connector
+returns and waypoint chord length elsewhere. Clearance is an obstacle-only
+physical-footprint statistic sampled at waypoints and interpolated at no more
+than 0.1 m and 0.05 rad per interval. It is not a continuous clearance guarantee
+or the inflated clearance used by a planner. Empty obstacle sets yield no
+clearance observation. Path-quality aggregates are conditional on success;
+check their observation counts before comparing. Compare timings from the same
+host, binary and build settings, and use more repetitions for tail estimates.
+
+## Legacy two-planner benchmark
+
 The benchmark compares `hybrid_astar` and `reeds_shepp_local` using the same
 scenario artifacts, vehicle and simulation configuration, and
 `pure_pursuit` tracker in closed-loop mode. Planner-only mode directly invokes

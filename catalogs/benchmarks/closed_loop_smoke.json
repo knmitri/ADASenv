@@ -1,0 +1,14 @@
+{
+  "experiment_id": "closed-loop-smoke-demo",
+  "mode": "closed_loop",
+  "scenario_suite": "smoke",
+  "scenarios": ["empty_parallel"],
+  "deadline_ms": 30000,
+  "max_steps": 20,
+  "repetitions": 1,
+  "warmups": 0,
+  "variants": [
+    {"id": "hybrid", "stack": "hybrid_astar"},
+    {"id": "local", "stack": "reeds_shepp_local"}
+  ]
+}

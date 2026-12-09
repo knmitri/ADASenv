@@ -96,10 +96,11 @@ double squared_error(const std::array<double, 3>& value) {
 }
 
 bool solve_pattern(std::vector<Segment>& segments, const Pose& start, const Pose& goal,
-                   double max_curvature) {
+                   double max_curvature, int* iterations) {
     constexpr double perturbation = 1e-4;
     constexpr double damping = 1e-5;
     for (int iteration = 0; iteration < 60; ++iteration) {
+        if (iterations != nullptr) ++*iterations;
         const Pose endpoint = integrate_segments(start, segments, max_curvature);
         const std::array<double, 3> error = residual(endpoint, goal);
         if (std::hypot(error[0], error[1]) < kPositionTolerance &&
@@ -191,6 +192,44 @@ std::vector<std::vector<double>> seeds(std::size_t segment_count, double distanc
     return result;
 }
 
+// The native caller retains its original direction filter and word/mask
+// deadline checkpoints. The benchmark caller tries both directions and also
+// checks between individual solves (one solve is bounded, not preemptible).
+template <typename Counters, typename SkipMask, typename OnConverged>
+bool enumerate_numerical(const Pose& start, const Pose& goal, double max_curvature,
+                         const std::chrono::steady_clock::time_point& deadline,
+                         Counters& counters, int* iterations,
+                         SkipMask skip_mask, OnConverged on_converged) {
+    const auto expired = [&] { return std::chrono::steady_clock::now() >= deadline; };
+    const double distance = std::hypot(goal.x - start.x, goal.y - start.y);
+    for (const auto& word : canonical_words()) {
+        if (expired()) return false;
+        const std::size_t count = word.size();
+        const auto initial_seeds = seeds(count, distance);
+        for (unsigned mask = 0; mask < (1U << count); ++mask) {
+            if (expired()) return false;
+            if (skip_mask((mask & 1U) == 0U ? 1 : -1, initial_seeds.size())) continue;
+            for (const auto& seed : initial_seeds) {
+                if (iterations != nullptr && expired()) return false;
+                std::vector<Segment> segments;
+                segments.reserve(count);
+                for (std::size_t index = 0; index < count; ++index) {
+                    segments.push_back({word[index],
+                        (mask & (1U << index)) == 0U ? 1 : -1, seed[index]});
+                }
+                ++counters.combinations_attempted;
+                if (!solve_pattern(segments, start, goal, max_curvature, iterations)) {
+                    ++counters.solver_failures;
+                    continue;
+                }
+                ++counters.solver_converged;
+                on_converged(std::move(segments));
+            }
+        }
+    }
+    return true;
+}
+
 ReedsSheppRejectionReason sample_candidate(const Candidate& candidate, const Pose& start,
                                           const PlanningContext& context,
                                           std::vector<Waypoint>& result) {
@@ -226,6 +265,43 @@ ReedsSheppRejectionReason sample_candidate(const Candidate& candidate, const Pos
 }
 
 }  // namespace
+
+ReedsSheppGenerationResult ReedsSheppConnector::generate_candidates(
+    const Pose& start, const Pose& goal, double turning_radius,
+    ReedsSheppImplementation implementation,
+    const std::chrono::steady_clock::time_point& deadline) const {
+    const auto started = std::chrono::steady_clock::now();
+    ReedsSheppGenerationResult result;
+    result.invalid_input = !std::isfinite(turning_radius) || turning_radius <= 0.0 ||
+        !std::isfinite(1.0 / turning_radius) ||
+        !std::isfinite(start.x) || !std::isfinite(start.y) || !std::isfinite(start.yaw) ||
+        !std::isfinite(goal.x) || !std::isfinite(goal.y) || !std::isfinite(goal.yaw) ||
+        !std::isfinite(std::hypot(goal.x - start.x, goal.y - start.y));
+    if (!result.invalid_input && started < deadline) {
+        if (implementation == ReedsSheppImplementation::Analytical) {
+            result.candidates = analytical_candidates(start, goal, turning_radius);
+        } else {
+            enumerate_numerical(start, goal, 1.0 / turning_radius, deadline,
+                result, &result.solver_iterations,
+                [](int, std::size_t) { return false; },
+                [&](const std::vector<Segment>& segments) {
+                    ReedsSheppPath path;
+                    for (const Segment& segment : segments) {
+                        const auto type = segment.curvature_sign > 0.0 ? ReedsSheppSegmentType::Left
+                            : segment.curvature_sign < 0.0 ? ReedsSheppSegmentType::Right
+                                                           : ReedsSheppSegmentType::Straight;
+                        path.segments.push_back({type, segment.direction * segment.length});
+                        path.geometric_length += segment.length;
+                    }
+                    result.candidates.push_back(std::move(path));
+                });
+        }
+    }
+    const auto finished = std::chrono::steady_clock::now();
+    result.deadline_expired = !result.invalid_input && finished >= deadline;
+    result.generation_time_ms = std::chrono::duration<double, std::milli>(finished - started).count();
+    return result;
+}
 
 const char* to_string(ReedsSheppRejectionReason reason) {
     switch (reason) {
@@ -307,88 +383,53 @@ bool ReedsSheppConnector::connect_numerical(
     if (context.collision_checker().is_collision(start)) {
         ++counters.initial_pose_collision_observations;
     }
-    bool deadline_expired = false;
-    const double distance = std::hypot(goal.x - start.x, goal.y - start.y);
-    for (const std::vector<double>& word : canonical_words()) {
-        if (std::chrono::steady_clock::now() >= deadline) {
-            deadline_expired = true;
-            break;
-        }
-        const std::size_t count = word.size();
-        const unsigned direction_variants = 1U << count;
-        const int seeds_per_variant = static_cast<int>(seeds(count, distance).size());
-        for (unsigned mask = 0; mask < direction_variants; ++mask) {
-            if (std::chrono::steady_clock::now() >= deadline) {
-                deadline_expired = true;
-                break;
-            }
-            const int first_direction = (mask & 1U) == 0U ? 1 : -1;
-            if (first_direction != initial_direction) {
-                counters.initial_direction_rejections += seeds_per_variant;
-                continue;
-            }
-            for (const std::vector<double>& seed : seeds(count, distance)) {
-                std::vector<Segment> segments;
-                segments.reserve(count);
-                for (std::size_t index = 0; index < count; ++index) {
-                    segments.push_back({
-                        word[index], (mask & (1U << index)) == 0U ? 1 : -1,
-                        seed[index],
-                    });
+    const bool completed = enumerate_numerical(start, goal, max_curvature, deadline, counters,
+        nullptr, [&](int direction, std::size_t seed_count) {
+            if (direction == initial_direction) return false;
+            counters.initial_direction_rejections += static_cast<int>(seed_count);
+            return true;
+        }, [&](std::vector<Segment> segments) {
+            double cost = 0.0;
+            for (std::size_t index = 0; index < segments.size(); ++index) {
+                cost += segments[index].length;
+                if (index > 0 && segments[index].direction != segments[index - 1].direction) {
+                    cost += 0.35;
                 }
-                ++counters.combinations_attempted;
-                if (!solve_pattern(segments, start, goal, max_curvature)) {
-                    ++counters.solver_failures;
-                    continue;
-                }
-                ++counters.solver_converged;
-
-                double cost = 0.0;
-                for (std::size_t index = 0; index < count; ++index) {
-                    cost += segments[index].length;
-                    if (index > 0 && segments[index].direction != segments[index - 1].direction) {
-                        cost += 0.35;
+            }
+            Candidate candidate{std::move(segments), cost};
+            if (!(candidate.cost < best.cost)) {
+                ++counters.cost_pruned_candidates;
+                return;
+            }
+            std::vector<Waypoint> sampled;
+            ++counters.candidates_sampled;
+            const auto reason = sample_candidate(candidate, start, context, sampled);
+            switch (reason) {
+                case ReedsSheppRejectionReason::Accepted:
+                    ++counters.accepted_candidates;
+                    best = std::move(candidate);
+                    result = std::move(sampled);
+                    diagnostics.selected_path_length_m = 0.0;
+                    diagnostics.selected_segment_count = 0;
+                    for (const Segment& segment : best.segments) {
+                        if (segment.length < 1e-4) continue;
+                        diagnostics.selected_path_length_m += segment.length;
+                        ++diagnostics.selected_segment_count;
                     }
-                }
-                Candidate candidate{std::move(segments), cost};
-                if (!(candidate.cost < best.cost)) {
-                    ++counters.cost_pruned_candidates;
-                    continue;
-                }
-                std::vector<Waypoint> sampled;
-                ++counters.candidates_sampled;
-                const ReedsSheppRejectionReason reason =
-                    sample_candidate(candidate, start, context, sampled);
-                switch (reason) {
-                    case ReedsSheppRejectionReason::Accepted:
-                        ++counters.accepted_candidates;
-                        best = std::move(candidate);
-                        result = std::move(sampled);
-                        diagnostics.selected_path_length_m = 0.0;
-                        diagnostics.selected_segment_count = 0;
-                        for (const Segment& segment : best.segments) {
-                            if (segment.length < 1e-4) continue;
-                            diagnostics.selected_path_length_m += segment.length;
-                            ++diagnostics.selected_segment_count;
-                        }
-                        diagnostics.selected_waypoint_count =
-                            static_cast<int>(result.size());
-                        break;
-                    case ReedsSheppRejectionReason::PoseCollision:
-                        ++counters.pose_collision_rejections;
-                        break;
-                    case ReedsSheppRejectionReason::GoalEvaluatorRejection:
-                        ++counters.goal_rejections;
-                        break;
-                    default:
-                        ++counters.invalid_candidate_rejections;
-                        break;
-                }
+                    diagnostics.selected_waypoint_count = static_cast<int>(result.size());
+                    break;
+                case ReedsSheppRejectionReason::PoseCollision:
+                    ++counters.pose_collision_rejections;
+                    break;
+                case ReedsSheppRejectionReason::GoalEvaluatorRejection:
+                    ++counters.goal_rejections;
+                    break;
+                default:
+                    ++counters.invalid_candidate_rejections;
+                    break;
             }
-        }
-        if (deadline_expired) break;
-    }
-    if (deadline_expired) ++counters.deadline_rejections;
+        });
+    if (!completed) ++counters.deadline_rejections;
     return std::isfinite(best.cost);
 }
 

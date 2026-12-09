@@ -13,6 +13,7 @@ class CollisionChecker;
 class CollisionScene {
 public:
     explicit CollisionScene(const PlanRequest& request, double clearance = 0.1);
+    double clearance() const;
 
 private:
     struct Data;
@@ -23,7 +24,6 @@ private:
     const std::shared_ptr<const Data> data_;
 
     const VehicleParameters& vehicle() const;
-    double clearance() const;
     double world_min_x() const;
     double world_min_y() const;
     double world_max_x() const;

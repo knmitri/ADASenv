@@ -1,0 +1,13 @@
+{
+  "experiment_id": "reeds-shepp-native-smoke",
+  "mode": "connector",
+  "scenario_suite": "smoke",
+  "scenarios": ["empty_parallel"],
+  "deadline_ms": 1000,
+  "repetitions": 1,
+  "warmups": 0,
+  "variants": [
+    {"id": "analytical", "implementation": "analytical", "validation": "native"},
+    {"id": "numerical", "implementation": "numerical", "validation": "native"}
+  ]
+}

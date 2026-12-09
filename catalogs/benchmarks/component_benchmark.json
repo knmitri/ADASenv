@@ -1,0 +1,13 @@
+{
+  "experiment_id": "hybrid-astar-component-benchmark",
+  "mode": "component",
+  "component": "path_planner",
+  "scenario_suite": "benchmark",
+  "deadline_ms": 4000,
+  "repetitions": 1,
+  "warmups": 0,
+  "variants": [
+    {"id": "baseline", "planner": "hybrid_astar", "planner_config": {"position_bin": 0.35, "time_limit_ms": 250}},
+    {"id": "finer-position", "planner": "hybrid_astar", "planner_config": {"position_bin": 0.25, "time_limit_ms": 250}}
+  ]
+}

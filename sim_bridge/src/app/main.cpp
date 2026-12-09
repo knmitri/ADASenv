@@ -1,4 +1,7 @@
+#include <algorithm>
 #include <charconv>
+#include <chrono>
+#include <cmath>
 #include <exception>
 #include <iostream>
 #include <memory>
@@ -10,6 +13,8 @@
 #include <nlohmann/json.hpp>
 
 #include "parking_adas/planning/path_planner.hpp"
+#include "parking_adas/planning/planning_context.hpp"
+#include "parking_adas/planning/reeds_shepp_connector.hpp"
 #include "parking_adas/stack/parking_adas_stack.hpp"
 #include "sim_bridge/cli.hpp"
 #include "sim_bridge/protocol/simulator_protocol.hpp"
@@ -114,6 +119,91 @@ int run_tcp_client(int argc, char** argv) {
     return 0;
 }
 
+int run_connector_once() {
+    using namespace parking_adas;
+    using Clock = std::chrono::steady_clock;
+    std::string line;
+    if (!std::getline(std::cin, line)) throw std::invalid_argument("expected one reset JSON line");
+    const auto request = parse_reset_request(line);
+    const auto options = nlohmann::json::parse(line).at("connector_benchmark");
+    const auto implementation = options.at("implementation").get<std::string>();
+    const auto mode = options.at("validation").get<std::string>();
+    if (implementation != "numerical" && implementation != "analytical") {
+        throw std::invalid_argument("unknown connector implementation");
+    }
+    const auto solver = implementation == "numerical" ? ReedsSheppImplementation::Numerical
+                                                      : ReedsSheppImplementation::Analytical;
+    const int budget_ms = options.at("deadline_ms").get<int>();
+    const int direction = options.at("initial_direction").get<int>();
+    if (budget_ms <= 0 || direction < -1 || direction > 1 || (mode == "native" && direction == 0)) {
+        throw std::invalid_argument("invalid connector budget or direction");
+    }
+    const PlanningContext context(request, options.at("clearance_m").get<double>());
+    const Pose start{request.start_x, request.start_y, request.start_heading};
+    std::vector<Waypoint> path;
+    PlanningDiagnostics diagnostics;
+    nlohmann::json detail;
+    const auto started = Clock::now();
+    const auto deadline = started + std::chrono::milliseconds(budget_ms);
+    if (mode == "native") {
+        diagnostics.solution_found = ReedsSheppConnector{}.connect(start, request.goal, direction,
+            context, deadline, path, solver, &diagnostics.reeds_shepp_connector);
+        diagnostics.time_limited = diagnostics.reeds_shepp_connector.numerical.deadline_rejections > 0 ||
+            diagnostics.reeds_shepp_connector.analytical.deadline_rejections > 0;
+        if (diagnostics.solution_found) {
+            detail["path_length_m"] = diagnostics.reeds_shepp_connector.selected_path_length_m;
+            int changes = 0;
+            for (std::size_t i = 1; i < path.size(); ++i) changes += path[i-1].direction != path[i].direction;
+            detail["gear_changes"] = changes;
+            path.insert(path.begin(), {start.x, start.y, path.front().direction, start.yaw});
+        }
+    } else if (mode == "shared") {
+        const double radius = request.vehicle.wheelbase / std::tan(request.vehicle.max_steering_angle);
+        ReedsSheppComparisonOptions comparison;
+        comparison.gear_change_penalty_m = options.at("gear_change_penalty_m").get<double>();
+        comparison.max_footprint_motion_m = options.at("max_footprint_motion_m").get<double>();
+        // Fixed phase allocations give both implementations the same independent budgets.
+        const auto generated = ReedsSheppConnector{}.generate_candidates(start, request.goal, radius,
+            solver, started + std::chrono::milliseconds(budget_ms / 2));
+        const auto selection_started = Clock::now();
+        auto selected = ReedsSheppConnector{}.select_candidate(generated.candidates, start, direction,
+            radius, context, comparison, std::min(deadline,
+                selection_started + std::chrono::milliseconds(budget_ms - budget_ms / 2)));
+        path = std::move(selected.waypoints);
+        diagnostics.solution_found = !path.empty();
+        diagnostics.time_limited = generated.deadline_expired || selected.deadline_expired;
+        detail = {{"turning_radius_m", radius}, {"generated_candidates", generated.candidates.size()},
+            {"generation_time_ms", generated.generation_time_ms}, {"ranking_time_ms", selected.ranking_time_ms},
+            {"validation_time_ms", selected.validation_time_ms}, {"generation_deadline_expired", generated.deadline_expired},
+            {"validation_deadline_expired", selected.deadline_expired}, {"invalid_input", generated.invalid_input},
+            {"generation_budget_ms", budget_ms / 2}, {"selection_budget_ms", budget_ms - budget_ms / 2},
+            {"unscorable_candidates", selected.unscorable_candidates}};
+        if (solver == ReedsSheppImplementation::Numerical) {
+            detail["solver"] = {{"attempts", generated.combinations_attempted}, {"converged", generated.solver_converged},
+                {"failures", generated.solver_failures}, {"iterations", generated.solver_iterations}};
+        }
+        auto outcomes = nlohmann::json::object();
+        for (auto outcome : selected.validation_outcomes) {
+            auto& count = outcomes[to_string(outcome)];
+            count = count.is_null() ? 1 : count.get<int>() + 1;
+        }
+        detail["validation_outcomes"] = std::move(outcomes);
+        if (diagnostics.solution_found) {
+            detail["path_length_m"] = selected.selected_score.geometric_length_m;
+            detail["gear_changes"] = selected.selected_score.gear_changes;
+            detail["ranking_cost"] = selected.selected_score.cost;
+        }
+    } else {
+        throw std::invalid_argument("unknown connector validation mode");
+    }
+    diagnostics.planning_time_ms = std::chrono::duration<double, std::milli>(Clock::now() - started).count();
+    diagnostics.time_limited = diagnostics.time_limited || Clock::now() >= deadline;
+    auto response = nlohmann::json::parse(ready_response(path, diagnostics));
+    response["connector_benchmark"] = std::move(detail);
+    std::cout << response.dump() << '\n';
+    return 0;
+}
+
 int run_plan_once(int argc, char** argv) {
     const std::string planner_id = arg_value(argc, argv, "--path-planner", "hybrid_astar");
     const auto config = parse_planner_config(argc, argv, planner_id);
@@ -135,6 +225,7 @@ int run_plan_once(int argc, char** argv) {
 
 int main(int argc, char** argv) {
     try {
+    if (sim_bridge::has_arg(argc, argv, "--connect-once")) return sim_bridge::run_connector_once();
         if (sim_bridge::has_arg(argc, argv, "--plan-once")) {
             return sim_bridge::run_plan_once(argc, argv);
         }

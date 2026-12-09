@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <cstddef>
 #include <string>
 #include <vector>
 
@@ -44,6 +45,42 @@ enum class ReedsSheppRejectionReason {
 
 const char* to_string(ReedsSheppRejectionReason reason);
 
+struct ReedsSheppGenerationResult {
+    std::vector<ReedsSheppPath> candidates;
+    int combinations_attempted = 0;
+    int solver_converged = 0;
+    int solver_failures = 0;
+    int solver_iterations = 0;  // Includes each residual/convergence check.
+    bool invalid_input = false;
+    bool deadline_expired = false;
+    double generation_time_ms = 0.0;
+};
+
+struct ReedsSheppComparisonOptions {
+    // Zero ranks by geometric length alone; positive adds metres per cusp.
+    double gear_change_penalty_m = 0.0;
+    double endpoint_position_tolerance_m = 0.015;
+    double endpoint_heading_tolerance_rad = 0.01;
+    double max_footprint_motion_m = 0.025;
+};
+
+struct ReedsSheppCandidateScore {
+    double geometric_length_m;
+    int gear_changes;
+    double cost;
+};
+
+struct ReedsSheppComparisonResult {
+    std::vector<Waypoint> waypoints;
+    std::size_t selected_index = 0;  // Only meaningful when waypoints is nonempty.
+    ReedsSheppCandidateScore selected_score{};
+    std::vector<ReedsSheppRejectionReason> validation_outcomes;  // Ranked order.
+    std::size_t unscorable_candidates = 0;
+    bool deadline_expired = false;
+    double ranking_time_ms = 0.0;
+    double validation_time_ms = 0.0;  // Includes waypoint sampling.
+};
+
 // Adds one connector call's diagnostics into an aggregate (used by planners
 // that issue several connect() calls). Counters and planning time are summed;
 // the selected-path fields follow the most recent accepted call.
@@ -59,6 +96,33 @@ public:
         const Pose& start,
         const Pose& goal,
         double turning_radius) const;
+
+    // No collision, direction, or ranking-policy filtering. Numerical results
+    // retain one candidate per converged seed, including duplicates.
+    ReedsSheppGenerationResult generate_candidates(
+        const Pose& start, const Pose& goal, double turning_radius,
+        ReedsSheppImplementation implementation,
+        const std::chrono::steady_clock::time_point& deadline) const;
+
+    // Invalid candidate geometry or penalty throws std::invalid_argument.
+    static ReedsSheppCandidateScore score_candidate(
+        const ReedsSheppPath& candidate, double gear_change_penalty_m);
+
+    // Pass the same turning radius used for generation (metres). It must
+    // respect the context's steering limit. Direction 0 means unconstrained.
+    ReedsSheppRejectionReason validate_candidate(
+        const ReedsSheppPath& candidate, const Pose& start, int initial_direction,
+        double turning_radius, const PlanningContext& context,
+        const ReedsSheppComparisonOptions& options,
+        const std::chrono::steady_clock::time_point& deadline,
+        std::vector<Waypoint>& result) const;
+
+    // Stable ranking by common cost, then first candidate passing validation.
+    ReedsSheppComparisonResult select_candidate(
+        const std::vector<ReedsSheppPath>& candidates, const Pose& start,
+        int initial_direction, double turning_radius, const PlanningContext& context,
+        const ReedsSheppComparisonOptions& options,
+        const std::chrono::steady_clock::time_point& deadline) const;
 
     // `diagnostics`, when non-null, is fully reset at the start of the call and
     // describes only this call (also on failure).

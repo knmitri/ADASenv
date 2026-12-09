@@ -205,6 +205,35 @@ sampling. Analytical candidate enumeration is currently a bounded synchronous
 operation without an internal deadline check; a deadline that expires during
 enumeration is observed only when enumeration returns.
 
+## Shared algorithm comparison (C++ API)
+
+For a Level A comparison, call `generate_candidates` separately for each
+implementation with identical start, goal, turning radius, and generation
+budget. Then pass each candidate set to `select_candidate` with the same
+`PlanningContext`, initial direction, comparison options, and a fresh,
+equal ranking/validation budget. Use `validate_candidate` to inspect any
+individual candidate. Both generators produce L/S/R segments with signed
+lengths in metres; the numerical pool retains all converged seeds, including
+duplicates. Analytical candidate counts are not equivalent to numerical
+solver attempts. Numerical iterations count residual/convergence checks.
+
+The common ranker minimizes metres of travel plus a configurable cost in
+metres per direction change (zero by default). It reports geometric length,
+direction changes, and cost separately. Validation checks the start pose,
+first nonzero direction (or permits either with direction zero), steering
+radius, conservative swept clearance using the scene's actual inflation,
+endpoint error, and goal-slot acceptance. Sampling follows exact arcs and
+marks the stop at each gear change. This is geometric validation, not proof
+that the actuator or tracker can execute the path.
+
+Record generation, ranking, and validation latency separately. Deadlines are
+cooperative: a numerical solve, analytical enumeration, or ranking sort in
+progress is not preempted. Report deadline hits separately from exhausted
+candidate pools; a timed-out generation can return a partial pool.
+For native comparisons, continue using `connect` with explicit implementation
+selection. Those calls retain their original ranking and collision policies;
+the shared API does not change the default connector or Hybrid A*.
+
 ## Validation
 
 The normal C++ suite exercises all 18 word shapes, endpoint closure on a

@@ -1,0 +1,13 @@
+{
+  "experiment_id": "reeds-shepp-shared-smoke",
+  "mode": "connector",
+  "scenario_suite": "smoke",
+  "vehicle": {"max_reverse_speed": 2.0},
+  "deadline_ms": 1000,
+  "repetitions": 1,
+  "warmups": 0,
+  "variants": [
+    {"id": "analytical", "implementation": "analytical", "validation": "shared", "objective": "length_plus_gear_changes", "gear_change_penalty_m": 0.35},
+    {"id": "numerical", "implementation": "numerical", "validation": "shared", "objective": "length_plus_gear_changes", "gear_change_penalty_m": 0.35}
+  ]
+}
