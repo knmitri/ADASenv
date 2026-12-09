@@ -173,6 +173,9 @@ std::vector<Waypoint> ParkingAdasStack::reset(const PlanRequest& request) {
 MotionCommand ParkingAdasStack::command(const VehicleState& state) {
     command_diagnostics_ = {};
     const TrackingStatus tracking_status = trajectory_tracker_->assess(state);
+    if (tracking_status.cross_track_error_available && std::isfinite(tracking_status.cross_track_error)) {
+        command_diagnostics_.cross_track_error_m = tracking_status.cross_track_error;
+    }
     if (planner_->should_replan(tracking_status, request_)) {
 
         request_.start_x = state.x;
@@ -195,7 +198,8 @@ MotionCommand ParkingAdasStack::command(const VehicleState& state) {
         if (!replacement.empty()) {
             trajectory_ = std::move(replacement);
             trajectory_tracker_->reset(trajectory_, vehicle_);
-            command_diagnostics_ = {true, false, "tracker"};
+            command_diagnostics_.replanned = true;
+            command_diagnostics_.replan_reason = "tracker";
         }
     }
 
@@ -230,7 +234,8 @@ MotionCommand ParkingAdasStack::command(const VehicleState& state) {
         if (!replacement.empty()) {
             trajectory_ = std::move(replacement);
             trajectory_tracker_->reset(trajectory_, vehicle_);
-            command_diagnostics_ = {true, true, "predicted_collision"};
+            command_diagnostics_.replanned = true;
+            command_diagnostics_.replan_reason = "predicted_collision";
 
             const MotionCommand replacement_command =
                 trajectory_tracker_->command(state);

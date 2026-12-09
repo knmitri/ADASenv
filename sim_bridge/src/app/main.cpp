@@ -165,6 +165,8 @@ int run_connector_once() {
         ReedsSheppComparisonOptions comparison;
         comparison.gear_change_penalty_m = options.at("gear_change_penalty_m").get<double>();
         comparison.max_footprint_motion_m = options.at("max_footprint_motion_m").get<double>();
+        comparison.duplicate_length_tolerance_m = options.value("duplicate_length_tolerance_m", comparison.duplicate_length_tolerance_m);
+        comparison.duplicate_zero_length_tolerance_m = options.value("duplicate_zero_length_tolerance_m", comparison.duplicate_zero_length_tolerance_m);
         // Fixed phase allocations give both implementations the same independent budgets.
         const auto generated = ReedsSheppConnector{}.generate_candidates(start, request.goal, radius,
             solver, started + std::chrono::milliseconds(budget_ms / 2));
@@ -175,7 +177,11 @@ int run_connector_once() {
         path = std::move(selected.waypoints);
         diagnostics.solution_found = !path.empty();
         diagnostics.time_limited = generated.deadline_expired || selected.deadline_expired;
-        detail = {{"turning_radius_m", radius}, {"generated_candidates", generated.candidates.size()},
+        detail = {{"turning_radius_m", radius}, {"generated_candidates", selected.raw_candidates},
+            {"unique_candidates", selected.unique_candidates}, {"unique_count_complete", selected.unique_count_complete},
+            {"duplicate_candidates", selected.duplicate_candidates},
+            {"duplicate_length_tolerance_m", comparison.duplicate_length_tolerance_m},
+            {"duplicate_zero_length_tolerance_m", comparison.duplicate_zero_length_tolerance_m},
             {"generation_time_ms", generated.generation_time_ms}, {"ranking_time_ms", selected.ranking_time_ms},
             {"validation_time_ms", selected.validation_time_ms}, {"generation_deadline_expired", generated.deadline_expired},
             {"validation_deadline_expired", selected.deadline_expired}, {"invalid_input", generated.invalid_input},

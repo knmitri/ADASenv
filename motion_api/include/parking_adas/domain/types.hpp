@@ -1,5 +1,7 @@
 #pragma once
 
+#include <optional>
+
 #include <string>
 #include <vector>
 
@@ -201,6 +203,7 @@ struct CommandDiagnostics {
     bool replanned = false;
     bool safety_override = false;
     const char* replan_reason = "none";
+    std::optional<double> cross_track_error_m{};  // Tracker assessment before replanning.
 };
 
 struct TrackingStatus {
@@ -210,6 +213,7 @@ struct TrackingStatus {
     double cross_track_error = 0.0;
     double terminal_distance = 0.0;
     double terminal_heading_error = 0.0;
+    bool cross_track_error_available = false;
 };
 
 }  // namespace parking_adas

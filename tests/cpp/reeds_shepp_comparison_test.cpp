@@ -90,6 +90,10 @@ void test_generation() {
         const auto selected = connector.select_candidate(generated.candidates, {}, 1, kRadius,
             context, {}, kNoDeadline);
         require(!selected.waypoints.empty(), "generator output did not pass the common pipeline");
+        require(selected.unique_count_complete && selected.raw_candidates == generated.candidates.size() &&
+            selected.unique_candidates <= selected.raw_candidates &&
+            selected.validation_outcomes.size() <= selected.unique_candidates,
+            "inconsistent candidate counts for generated paths");
         require(selected.waypoints.front().x == 0.0 && selected.waypoints.back().target_speed == 0.0,
                 "missing start pose or terminal stop");
         for (const auto& waypoint : selected.waypoints) {
@@ -167,12 +171,50 @@ void test_validation_and_ranking() {
             validate(straight, 1, PlanningContext(request, 0.25)) == Reason::InitialPoseCollision,
             "shared validator did not honor scene clearance at start");
 }
+
+void test_duplicate_geometry() {
+    const ReedsSheppConnector connector;
+    const PlanningContext context(request_for({3.0, 0.0, 0.0}));
+    const std::vector<ReedsSheppPath> raw{
+    {"seed 1", {{Type::Straight, 3.0005}}, 3.0005},
+    {"seed 2", {{Type::Straight, 3.0}}, 3.0},
+    {"seed 3", {{Type::Left, 0.0}, {Type::Straight, 3.0}}, 3.0},
+    {"seed 4", {{Type::Straight, 1.0}, {Type::Right, -0.0}, {Type::Straight, 2.0}}, 3.0},
+    {"seed 5", {{Type::Straight, 3.0002}}, 3.0002},
+    {"seed 6", {{Type::Straight, 3.0009}}, 3.0009},
+    {"beyond tolerance", {{Type::Straight, 3.0018}}, 3.0018},
+    {"different turn", {{Type::Left, 3.0}}, 3.0},
+    {"short forward", {{Type::Straight, 0.0002}}, 0.0002},
+    {"short reverse", {{Type::Straight, -0.0002}}, 0.0002},
+    };
+    auto selection = connector.select_candidate(raw, {}, 0, kRadius, context, {}, kNoDeadline);
+    require(selection.unique_count_complete && selection.raw_candidates == 10 &&
+            selection.unique_candidates == 5 && selection.duplicate_candidates == 5 && selection.selected_index == 0,
+            "duplicate grouping lost a distinct motion or did not retain the first raw index");
+        ReedsSheppComparisonOptions exact;
+        exact.duplicate_length_tolerance_m = 0.0;
+        selection = connector.select_candidate(raw, {}, 0, kRadius, context, exact, kNoDeadline);
+        require(selection.unique_candidates == 8 && selection.duplicate_candidates == 2,
+            "configured length tolerance was not applied");
+
+    auto request = request_for({3.0, 0.0, 0.0});
+    request.static_obstacles.push_back({0.0, 0.0, 0.0, 0.1, 0.1, {}});
+    const PlanningContext blocked(request);
+    selection = connector.select_candidate(raw, {}, 0, kRadius, blocked, {}, kNoDeadline);
+    require(selection.waypoints.empty() && selection.validation_outcomes ==
+        std::vector<Reason>(5, Reason::InitialPoseCollision), "duplicate paths reached the validator");
+
+    selection = connector.select_candidate(raw, {}, 0, kRadius, context, {}, Clock::time_point::min());
+    require(selection.raw_candidates == 10 && !selection.unique_count_complete && selection.deadline_expired,
+        "deadline incorrectly reported a complete distinct count");
+}
 }  // namespace
 
 int main() {
     try {
         test_generation();
         test_validation_and_ranking();
+        test_duplicate_geometry();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

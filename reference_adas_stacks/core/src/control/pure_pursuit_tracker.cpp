@@ -137,6 +137,7 @@ TrackingStatus PurePursuitTrajectoryTracker::assess(const VehicleState& state) {
     status.at_trajectory_end = at_trajectory_end;
     status.stalled = stall_cycles_ > 40 || terminal_replan_cycles_ > 10;
     status.cross_track_error = closest_distance;
+    status.cross_track_error_available = std::isfinite(closest_distance);
     status.terminal_distance = terminal_distance;
     status.terminal_heading_error = terminal_heading_error;
     return status;

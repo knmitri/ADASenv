@@ -52,16 +52,29 @@ def minimum_clearance(path, vehicle, obstacles):
     return best
 
 
-COMPUTE_METRICS = ("planning_time_ms", "expanded_nodes", "lattice_edges_checked")
+CONNECTOR_COUNT_METRICS = ("generated_candidates", "unique_candidates", "duplicate_candidates")
+EPISODE_METRICS = ("distance_travelled_m", "simulated_duration_seconds", "episode_wall_clock_seconds",
+                   "collision_ticks", "replan_events", "command_latency_mean_ms", "command_latency_p95_ms",
+                   "command_latency_max_ms", "cross_track_error_mean_m", "cross_track_error_max_m")
+COMPUTE_METRICS = ("planning_time_ms", "expanded_nodes", "lattice_edges_checked", *CONNECTOR_COUNT_METRICS)
 METRICS = (*COMPUTE_METRICS, "path_length_m", "gear_changes", "minimum_clearance_m")
 
 
 def _values(rows, metric):
-    return [r[metric] for r in rows if type(r.get(metric)) in (int, float) and math.isfinite(r[metric])]
+    if metric in CONNECTOR_COUNT_METRICS:
+        details = (r.get("connector_diagnostics", {}) for r in rows)
+        values = (d.get(metric) for d in details if not d.get("generation_deadline_expired") and
+                  (metric == "generated_candidates" or d.get("unique_count_complete")))
+    elif metric in EPISODE_METRICS:
+        values = (r.get("episode", {}).get(metric) for r in rows)
+    else:
+        values = (r.get(metric) for r in rows)
+    return [v for v in values if type(v) in (int, float) and math.isfinite(v)]
 
 
 def aggregate(metadata, trials):
     measured = [row for row in trials if not row["is_warmup"]]
+    closed_loop = metadata.get("mode") == "closed_loop"
     results = []
     for scenario_id in [None, *metadata["scenario_ids"]]:
         for variant in metadata["variants"]:
@@ -78,10 +91,13 @@ def aggregate(metadata, trials):
                 observed=len(selected), successful=success, failed=failed, incomplete=expected-success-failed,
                 success_rate=success/expected, completed_success_rate=success/(success+failed) if success+failed else None,
                 failure_breakdown=json.dumps(dict(sorted(failures.items()))))
-            for metric in METRICS:
-                # Time includes every returned measurement; path quality describes successful paths only.
-                values = _values(selected if metric in COMPUTE_METRICS else
-                                 [r for r in selected if r["status"] == "success"], metric)
+            path_rows = [r for r in selected if (r.get("episode", {}).get("initial_plan_valid") is True
+                         if closed_loop else r["status"] == "success")]
+            if closed_loop:
+                result["parking_success_rate"] = success / expected
+            for metric in (*METRICS, *(EPISODE_METRICS if closed_loop else ())):
+                values = _values(selected if metric in COMPUTE_METRICS or metric in EPISODE_METRICS else path_rows,
+                                 metric)
                 result.update({f"{metric}_{key}": value for key, value in {
                     "count": len(values), "mean": float(np.mean(values)) if values else None,
                     "median": float(np.median(values)) if values else None,
@@ -130,18 +146,36 @@ def report(directory: Path, *, plots=True):
     names = ["scenario_id", "variant_id", "expected", "incomplete", "success_rate", "planning_time_ms_mean",
              "planning_time_ms_median", "planning_time_ms_p95", "planning_time_ms_p99", "expanded_nodes_median", "path_length_m_median",
              "gear_changes_median", "minimum_clearance_m_median", "failure_breakdown"]
+    if metadata["mode"] == "connector":
+        names[-1:-1] = [f"{metric}_median" for metric in CONNECTOR_COUNT_METRICS]
+    closed_loop = metadata["mode"] == "closed_loop"
+    if closed_loop:
+        names = [name for name in names if name not in {"incomplete", "success_rate", "failure_breakdown"}]
     content = [f"# {cell(metadata['experiment_id'])}", "", f"Mode: {metadata['mode']}; "
         f"journaled trials (including warmups): {len(trials)}/{metadata['expected_trials']}.", "",
         f"Comparison fingerprint: `{metadata['comparison_fingerprint']}`", "",
         "Success rate uses all scheduled measured trials. Incomplete runs and failures are distinguished. "
         "Planning time is C++ computation, not process or transport latency. Closed-loop planning time and path "
-        "quality describe the initial plan; episode results are stored independently. Path statistics use successful "
-        "trials with an available path. Clearance is a sampled physical obstacle distance (no obstacles: unavailable), "
+        "quality describe the initial plan; episode results are stored independently. Path statistics use valid initial "
+        "plans in closed loop and successful trials in other modes. Clearance is a sampled physical obstacle distance "
+        "(no obstacles: unavailable), "
         "not a continuous guarantee. Tail percentiles are descriptive and unstable with small samples. Do not pool "
-        "results across system/build fingerprints.", "", "| " + " | ".join(names) + " |",
-        "|" + "---|" * len(names)]
-    content.extend("| " + " | ".join(cell("All" if key == "scenario_id" and row[key] is None else row[key])
-                    for key in names) + " |" for row in rows)
+        "results across system/build fingerprints.", ""]
+    def append_table(columns):
+        content.extend(["| " + " | ".join(columns) + " |", "|" + "---|" * len(columns)])
+        content.extend("| " + " | ".join(cell("All" if key == "scenario_id" and row[key] is None else row[key])
+                       for key in columns) + " |" for row in rows)
+    if closed_loop:
+        content.extend(["## Initial planning", ""])
+    append_table(names)
+    if closed_loop:
+        content.extend(["", "## Complete episodes", "",
+            "Episode columns summarize available measurements from successful and failed episodes. "
+            "Latency is a state/command round trip including transport. The median of per-episode p95s is not a pooled tick p95. "
+            "Cross-track error is the tracker-reported distance to a waypoint in its active search window, before any replan. "
+            "Missing observations are omitted; see CSV for sample counts.", ""])
+        append_table(["scenario_id", "variant_id", "expected", "incomplete", "parking_success_rate",
+                      *(f"{metric}_median" for metric in EPISODE_METRICS), "failure_breakdown"])
     (directory / "report.md").write_text("\n".join(content) + "\n", encoding="utf-8")
     if plots:
         _plot(directory, metadata, rows, [row for row in trials if not row["is_warmup"]])

@@ -278,7 +278,7 @@ std::string command_response(
     const std::vector<parking_adas::Waypoint>& path,
     const parking_adas::CommandDiagnostics& diagnostics
 ) {
-    return Json{
+    Json response{
         {"type", "command"},
         {"longitudinal_acceleration_mps2", command.acceleration},
         {"front_mid_axle_steering_angle_rad", command.steering},
@@ -289,7 +289,11 @@ std::string command_response(
             {"replan_reason", diagnostics.replan_reason == nullptr
                 ? std::string{} : diagnostics.replan_reason},
         }},
-    }.dump();
+    };
+    if (diagnostics.cross_track_error_m) {
+        response["command_diagnostics"]["cross_track_error_m"] = *diagnostics.cross_track_error_m;
+    }
+    return response.dump();
 }
 
 std::string ack_response() {

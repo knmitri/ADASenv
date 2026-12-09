@@ -69,6 +69,8 @@ struct ReedsSheppComparisonOptions {
     double endpoint_position_tolerance_m = 0.015;
     double endpoint_heading_tolerance_rad = 0.01;
     double max_footprint_motion_m = 0.025;
+    double duplicate_length_tolerance_m = 0.001;
+    double duplicate_zero_length_tolerance_m = 1e-10;
 };
 
 struct ReedsSheppCandidateScore {
@@ -82,7 +84,11 @@ struct ReedsSheppComparisonResult {
     std::size_t selected_index = 0;  // Only meaningful when waypoints is nonempty.
     ReedsSheppCandidateScore selected_score{};
     std::vector<ReedsSheppRejectionReason> validation_outcomes;  // Ranked order.
+    std::size_t raw_candidates = 0;
+    std::size_t unique_candidates = 0;  // Scorable representatives, before validation.
+    std::size_t duplicate_candidates = 0;
     std::size_t unscorable_candidates = 0;
+    bool unique_count_complete = false;
     bool deadline_expired = false;
     double ranking_time_ms = 0.0;
     double validation_time_ms = 0.0;  // Includes waypoint sampling.
@@ -124,7 +130,8 @@ public:
         const std::chrono::steady_clock::time_point& deadline,
         std::vector<Waypoint>& result) const;
 
-    // Stable ranking by common cost, then first candidate passing validation.
+    // Keep the first representative per geometry, then rank by common cost.
+    // The input pool and selected index stay raw.
     ReedsSheppComparisonResult select_candidate(
         const std::vector<ReedsSheppPath>& candidates, const Pose& start,
         int initial_direction, double turning_radius, const PlanningContext& context,

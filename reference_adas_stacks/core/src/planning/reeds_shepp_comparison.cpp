@@ -38,11 +38,38 @@ int direction_of(double signed_length) {
     return signed_length < 0.0 ? -1 : 1;
 }
 
+// Match geometry, not solver family labels or the way identical arcs were split.
+std::vector<ReedsSheppSegment> canonical_segments(const ReedsSheppPath& candidate, double zero_tolerance) {
+    std::vector<ReedsSheppSegment> segments;
+    for (const auto& segment : candidate.segments) {
+        turn_sign(segment.type);
+        if (!std::isfinite(segment.signed_length)) throw std::invalid_argument("invalid segment length");
+        const int direction = direction_of(segment.signed_length);
+        if (direction == 0 || std::abs(segment.signed_length) <= zero_tolerance) continue;
+        if (!segments.empty() && segments.back().type == segment.type &&
+            direction_of(segments.back().signed_length) == direction) {
+            segments.back().signed_length += segment.signed_length;
+        } else {
+            segments.push_back(segment);
+        }
+    }
+    return segments;
+}
+
+bool same_geometry(const std::vector<ReedsSheppSegment>& a, const std::vector<ReedsSheppSegment>& b,
+                   double length_tolerance) {
+    return std::equal(a.begin(), a.end(), b.begin(), b.end(), [length_tolerance](const auto& lhs, const auto& rhs) {
+        return lhs.type == rhs.type && direction_of(lhs.signed_length) == direction_of(rhs.signed_length) &&
+            std::abs(lhs.signed_length - rhs.signed_length) <= length_tolerance;
+    });
+}
+
 void validate_options(const ReedsSheppComparisonOptions& options) {
     if (!nonnegative(options.gear_change_penalty_m) ||
         !nonnegative(options.endpoint_position_tolerance_m) ||
         !nonnegative(options.endpoint_heading_tolerance_rad) ||
-        !positive(options.max_footprint_motion_m)) {
+        !positive(options.max_footprint_motion_m) || !nonnegative(options.duplicate_length_tolerance_m) ||
+        !nonnegative(options.duplicate_zero_length_tolerance_m)) {
         throw std::invalid_argument("invalid Reeds-Shepp comparison options");
     }
 }
@@ -201,29 +228,48 @@ ReedsSheppComparisonResult ReedsSheppConnector::select_candidate(
     const auto started = Clock::now();
     validate_options(options);
     ReedsSheppComparisonResult result;
-    std::vector<std::pair<std::size_t, ReedsSheppCandidateScore>> ranked;
-    for (std::size_t index = 0; index < candidates.size() && Clock::now() < deadline; ++index) {
+    result.raw_candidates = candidates.size();
+    // Tolerance matching is not transitive: compare only to retained
+    // representatives, in generation order, not to discarded neighbors.
+    struct Representative {
+        std::size_t index;
+        ReedsSheppCandidateScore score;
+        std::vector<ReedsSheppSegment> segments;
+    };
+    std::vector<Representative> unique;
+    std::size_t index = 0;
+    for (; index < candidates.size() && Clock::now() < deadline; ++index) {
         try {
-            ranked.emplace_back(index, score_candidate(candidates[index], options.gear_change_penalty_m));
+            auto segments = canonical_segments(candidates[index], options.duplicate_zero_length_tolerance_m);
+            if (std::any_of(unique.begin(), unique.end(), [&](const auto& prior) {
+                    return same_geometry(segments, prior.segments, options.duplicate_length_tolerance_m);
+                })) {
+                ++result.duplicate_candidates;
+            } else {
+                const auto score = score_candidate(candidates[index], options.gear_change_penalty_m);
+                unique.push_back({index, score, std::move(segments)});
+            }
         } catch (const std::invalid_argument&) {
             ++result.unscorable_candidates;
         }
     }
+    result.unique_candidates = unique.size();
+    result.unique_count_complete = index == candidates.size();
     if (Clock::now() < deadline) {
-        std::stable_sort(ranked.begin(), ranked.end(), [](const auto& a, const auto& b) {
-            return a.second.cost < b.second.cost;
+        std::stable_sort(unique.begin(), unique.end(), [](const auto& a, const auto& b) {
+            return a.score.cost < b.score.cost;
         });
     }
     const auto validation_started = Clock::now();
     result.ranking_time_ms = std::chrono::duration<double, std::milli>(validation_started - started).count();
-    for (const auto& entry : ranked) {
+    for (const auto& entry : unique) {
         if (Clock::now() >= deadline) break;
-        const auto outcome = validate_candidate(candidates[entry.first], start, initial_direction,
+        const auto outcome = validate_candidate(candidates[entry.index], start, initial_direction,
             turning_radius, context, options, deadline, result.waypoints);
         result.validation_outcomes.push_back(outcome);
         if (outcome == Reason::Accepted) {
-            result.selected_index = entry.first;
-            result.selected_score = entry.second;
+            result.selected_index = entry.index;
+            result.selected_score = entry.score;
             break;
         }
         if (outcome == Reason::DeadlineExpired) break;

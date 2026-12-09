@@ -322,7 +322,9 @@ def _run_remote_slot(
     dt = float(config["simulation"]["dt"])
     path_signature = None
     replan_events = 0
+    replan_observations = 0
     collision_ticks = 0
+    cross_track_errors_m: list[float] = []
     while True:
         if live_render and visualizer is not None and total_steps % render_every == 0:
             visualizer.render(
@@ -350,7 +352,14 @@ def _run_remote_slot(
         if response.get("type") != "command":
             raise RuntimeError(f"Expected command response, got {response}")
         command_roundtrip_seconds.append(command_seconds)
-        replan_events += response.get("command_diagnostics", {}).get("replanned") is True
+        command_diagnostics = response.get("command_diagnostics") or {}
+        replanned = command_diagnostics.get("replanned")
+        if type(replanned) is bool:
+            replan_observations += 1
+            replan_events += replanned
+        cross_track = command_diagnostics.get("cross_track_error_m")
+        if type(cross_track) in (float, int) and math.isfinite(cross_track) and cross_track >= 0:
+            cross_track_errors_m.append(cross_track)
         if "planned_path" in response or "path" in response:
             sim.planned_path = path_from_response(response)
             final_path_points = path_points_from_response(response)
@@ -450,8 +459,12 @@ def _run_remote_slot(
         "initial_planning_latency_ms": planning_diagnostics.get("planning_time_ms"),
         "initial_planning_diagnostics": planning_diagnostics,
         "planner_configuration": planning_diagnostics.get("planner_configuration"),
-        "replan_events": replan_events,
+        "replan_events": replan_events if total_steps and replan_observations == total_steps else None,
+        "replan_observation_count": replan_observations,
         "collision_ticks": collision_ticks,
+        "cross_track_error_count": len(cross_track_errors_m),
+        "cross_track_error_mean_m": float(np.mean(cross_track_errors_m)) if cross_track_errors_m else None,
+        "cross_track_error_max_m": max(cross_track_errors_m) if cross_track_errors_m else None,
         "distance_travelled_m": sum(math.hypot(x1-x0, y1-y0)
             for (x0, y0), (x1, y1) in zip(sim.trajectory, sim.trajectory[1:])),
         "simulation_configuration": dict(config["simulation"]),

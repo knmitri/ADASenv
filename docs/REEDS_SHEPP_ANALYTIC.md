@@ -219,14 +219,26 @@ solver attempts. Numerical iterations count residual/convergence checks.
 
 The common ranker minimizes metres of travel plus a configurable cost in
 metres per direction change (zero by default). It reports geometric length,
-direction changes, and cost separately. Validation checks the start pose,
+direction changes, and cost separately. Before validation it keeps one
+representative per geometry. Family labels do not affect matching: zero-length
+segments are omitted and adjacent segments of the same turn type and gear are
+merged for comparison. The resulting sequences must have the same types and
+directions, with each signed length within 1 mm by default. Candidates are
+compared in generation order with retained representatives, not discarded
+neighbors; only those representatives are ranked and validated unchanged. Near a collision
+or goal boundary two paths within tolerance may still validate differently;
+use the raw pool and `validate_candidate` to inspect those cases individually.
+
+Validation checks the start pose,
 first nonzero direction (or permits either with direction zero), steering
 radius, conservative swept clearance using the scene's actual inflation,
 endpoint error, and goal-slot acceptance. Sampling follows exact arcs and
 marks the stop at each gear change. This is geometric validation, not proof
 that the actuator or tracker can execute the path.
 
-Record generation, ranking, and validation latency separately. Deadlines are
+Record total generated candidates (total converged seeds for the numerical
+solver), unique scorable candidates, and duplicates before validation. Ranking time includes
+deduplication. Record generation, ranking, and validation latency separately. Deadlines are
 cooperative: a numerical solve, analytical enumeration, or ranking sort in
 progress is not preempted. Report deadline hits separately from exhausted
 candidate pools; a timed-out generation can return a partial pool.

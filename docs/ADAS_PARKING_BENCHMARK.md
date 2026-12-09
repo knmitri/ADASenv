@@ -29,6 +29,14 @@ result collection quickly. Raise the cap for parking success comparisons.
   across variants. Direction zero is supported only in shared mode. The shared
   endpoint tolerances are 0.015 m and 0.01 rad. A deadline hit is incomplete even
   if a candidate was returned; raw diagnostics and the path are retained.
+  Shared reports show total generated candidates (all converged numerical
+  seeds), unique scorable geometries, and duplicate counts before validation.
+  Both implementations use the same `duplicate_length_tolerance_m` (default
+  `0.001`) and `duplicate_zero_length_tolerance_m` (default `1e-10`). These are
+  nonnegative and must match across variants. Native mode retains its original
+  policy and does not report shared deduplication counts. The trial journal
+  keeps partial counts and deadline flags; report statistics exclude partial
+  generation pools and omit unique counts if deduplication did not finish.
 - **Component:** `path_planner` invokes a C++ planner directly without the
   tracker or TCP. A returned planner deadline is an observed component failure;
   a missing response at the subprocess watchdog is incomplete.
@@ -40,7 +48,17 @@ result collection quickly. Raise the cap for parking success comparisons.
   and the episode step cap remains independent. Planning time is the C++ initial
   planning compute diagnostic; transport roundtrips are stored separately in
   the episode payload. A failed parking outcome is distinct from an interrupted
-  trial. Episode results include distance, collision ticks and reported replans.
+  trial. The report separates initial-plan compute time and valid initial-path
+  quality from episode success and execution. Episode metrics include actual
+  distance, simulated and wall-clock duration, collision ticks, reported
+  replans, per-episode command latency mean/p95/max, and tracker cross-track
+  error mean/max. Failed episodes with measurements contribute to episode
+  metrics. Replans count ticks with a reported replacement, not planner attempts;
+  the count is null unless all ticks reported it. Latency includes TCP; the
+  episode p95s are summarized across episodes, not pooled across ticks.
+  Cross-track error is the tracker-reported distance to a waypoint in its
+  active search window before replanning, not continuous lateral deviation.
+  Unsupported telemetry stays missing; CSV observation counts show coverage.
 
 `scenarios` optionally selects scenario IDs from `scenario_suite`; by default
 all are included. `vehicle` overrides geometry or limits with SI values.
@@ -60,9 +78,34 @@ returns and waypoint chord length elsewhere. Clearance is an obstacle-only
 physical-footprint statistic sampled at waypoints and interpolated at no more
 than 0.1 m and 0.05 rad per interval. It is not a continuous clearance guarantee
 or the inflated clearance used by a planner. Empty obstacle sets yield no
-clearance observation. Path-quality aggregates are conditional on success;
+clearance observation. Path-quality aggregates are conditional on success in
+connector and planner-only benchmarks, or on initial path validity in closed loop;
 check their observation counts before comparing. Compare timings from the same
 host, binary and build settings, and use more repetitions for tail estimates.
+
+## Framework completion check (2026-12-09)
+
+- Windows MinGW Release: all 9 configured C++ tests passed (optional OMPL
+  reference target disabled). All 143 Python unit tests and all 4 new
+  manifest integration cases passed. The 4 existing cross-language cases
+  returned 3 passes and 1 failure, with no skips.
+- The existing perpendicular parking test still fails. The previous commit's
+  (`f1f5563`) simulator, run from a detached checkout with the same
+  pre-change bridge and native Hybrid A* path, reproduced the same 2,000-step
+  failure as the current simulator. This comparison did not separately rebuild
+  the old bridge. The initial plan was valid and ended within 1 mm of the goal.
+  The vehicle oscillated around the last forward-to-reverse cusp: the handoff
+  radius was 0.15 m, but the outgoing reverse leg was only about 0.046 m.
+  The trace had no collision, safety override, or reported trajectory
+  replacement. At timeout the vehicle was still moving at about 0.135 m/s and
+  had 0.119 m position error and 8.36° heading error; the settle timer never
+  advanced. Tightening the handoff and changing braking did not park reliably
+  and regressed the C++ S-curve tracking test. That experiment was reverted;
+  neither the tracker control law nor the test's parking criteria changed.
+- Shared connector smoke produced 401 raw numerical candidates, 318 unique
+  and 83 duplicates for empty perpendicular parking. The capped closed-loop
+  smoke produced two complete measurements; both reached the intentional
+  20-tick limit. Those trials demonstrate reporting, not parking performance.
 
 ## Legacy two-planner benchmark
 

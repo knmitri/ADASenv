@@ -84,7 +84,8 @@ def resolve_manifest(manifest, stack_catalog):
         allowed = {"id"}
         if mode == "connector":
             allowed |= {"implementation", "validation", "objective", "gear_change_penalty_m",
-                        "initial_direction", "clearance_m", "max_footprint_motion_m"}
+                        "initial_direction", "clearance_m", "max_footprint_motion_m",
+                        "duplicate_length_tolerance_m", "duplicate_zero_length_tolerance_m"}
         elif component == "path_planner":
             allowed |= {"planner", "planner_config"}
         else:
@@ -104,14 +105,19 @@ def resolve_manifest(manifest, stack_catalog):
                 raise ValueError("invalid connector implementation, validation, or objective")
             if objective != "length_plus_gear_changes" and "gear_change_penalty_m" in variant:
                 raise ValueError("gear_change_penalty_m requires length_plus_gear_changes")
-            if validation == "native" and "max_footprint_motion_m" in variant:
-                raise ValueError("native connector sampling cannot be overridden")
+            if validation == "native" and {"max_footprint_motion_m", "duplicate_length_tolerance_m",
+                                           "duplicate_zero_length_tolerance_m"} & variant.keys():
+                raise ValueError("native connector sampling and deduplication cannot be overridden")
             resolved.update(validation=validation, objective=objective, deadline_ms=deadline_ms,
                 initial_direction=integer(variant.get("initial_direction", 1), "initial_direction", -1, 1),
                 clearance_m=number(variant.get("clearance_m", .1), "clearance_m"))
             if validation == "shared":
                 resolved.update(max_footprint_motion_m=number(variant.get("max_footprint_motion_m", .025),
-                    "sampling resolution", strict=True), gear_change_penalty_m=number(
+                    "sampling resolution", strict=True),
+                    duplicate_length_tolerance_m=number(variant.get("duplicate_length_tolerance_m", .001),
+                        "duplicate_length_tolerance_m"),
+                    duplicate_zero_length_tolerance_m=number(variant.get("duplicate_zero_length_tolerance_m", 1e-10),
+                        "duplicate_zero_length_tolerance_m"), gear_change_penalty_m=number(
                         variant.get("gear_change_penalty_m", .35 if objective == "length_plus_gear_changes" else 0),
                         "gear penalty"))
             if validation == "native" and resolved["initial_direction"] == 0:
