@@ -4,6 +4,9 @@ Workbench is a local parking simulation interface. It runs the native C++
 stack through the same Python experiment runner and TCP/JSON protocol as the
 CLI. The browser renders observed poses and commands; it never simulates physics.
 
+For a five-minute walkthrough and a recorded fallback, see the
+[customer demo guide](CUSTOMER_DEMO.md).
+
 ## Install and launch on Windows
 
 Prerequisites: Python 3.10+ (3.12 recommended to avoid dependency deprecation
@@ -61,6 +64,23 @@ model tests do not require installed frontend packages.
    `completed` is an execution state, separate from the parking outcome. The
    known Hybrid A* perpendicular example can complete at its tick limit without
    parking; inspect the last gear change and the settle timer in replay.
+
+## Compare two recorded runs
+
+Run the same scenario and slot with two stacks or configurations. In **Run
+Explorer**, pick the recordings under **Run A** and **Run B**, then click
+**Compare runs**. Both must be completed and contain a scene and simulation
+samples. Workbench checks the recorded layout, obstacles, goal, vehicle
+dimensions and starting pose; a matching scenario name alone is not enough.
+
+Pan, zoom or fit either map to move both cameras together. Use the shared
+timeline or click the paired telemetry plot to seek by simulated time. Each map
+shows its latest recorded sample at or before that time, with its own plan
+revisions and driven trail. A shorter recording holds its final pose and shows
+**ENDED** after its last sample; the chart does not extend its signals beyond
+the recording. Missing values are gaps or dashes, not zeroes. The metrics table
+separates parking outcome from execution status. This view explains differences
+between runs; it is not a substitute for matched, unpaced benchmarks.
 
 ## Architecture and trace contract
 
@@ -127,23 +147,27 @@ Run the configured C++ suite with **CMake: Run Tests**. From the frontend
 directory run `npm.cmd test` for geometry/replay model tests. With the built
 app running, install Playwright's headless Chromium with
 `npx.cmd playwright install chromium --only-shell`, then run
-`npm.cmd run test:e2e`. To use installed Edge where browser automation is
-permitted, set `ADAS_BROWSER_CHANNEL=msedge`. Set `ADAS_WORKBENCH_URL` if the
-API is serving the production build on a different local port.
+`npm.cmd run test:e2e`. To use an installed browser where automation is
+permitted, set `ADAS_BROWSER_CHANNEL=chrome` or `ADAS_BROWSER_CHANNEL=msedge`.
+Set `ADAS_WORKBENCH_URL` if the API is serving the production build on a
+different local port.
 
 Validation on Windows: 9 configured C++ tests passed; 145 Python unit tests
 passed; 8 of 9 Python integration tests passed (the known perpendicular parking
 success assertion is the only failure). The TypeScript/Vite production build
-and all three Node geometry/replay tests passed; npm audit reported no known
+and all five Node geometry/replay tests passed; npm audit reported no known
 vulnerabilities at validation time. The built page and JavaScript were served
 successfully over local HTTP. A real Uvicorn/Hybrid A* run recorded 2,000 ticks;
 a WebSocket reconnect and trace download reconstructed all 2,005 events.
-Playwright did not reach the page: managed Edge blocked DevTools automation,
-and the network proxy denied the Chromium download. Run the browser test on
-an approved environment with a supported browser before accepting the browser
-milestone.
+Playwright passed in installed Chrome against the production bundle: it verified
+the Pixi canvas, advancing live ticks and nonzero speed, reopening the saved
+run, stepping replay, and displaying the telemetry charts. A second browser
+test compared real Hybrid A* and State Lattice recordings from the same
+perpendicular slot. Both runs completed at the tick limit without parking.
+Managed Edge blocked automation, and the network proxy denied the bundled
+Chromium download on this machine.
 
-Next: verify the rendered workflow, then add paired run comparison and optional
-benchmark-to-Workbench links. Longer recordings should use indexed/segmented
+Next: add optional benchmark trace export and benchmark-to-Workbench links.
+Longer recordings should use indexed/segmented
 loading and chart decimation. Concurrent simulations, a scenario editor, and
 legacy trace import are deferred.

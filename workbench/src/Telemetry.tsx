@@ -14,11 +14,21 @@ const groups = {
   Heading: { unit: '°', series: {'Goal heading error': (f: Frame) => deg(f.step?.info?.heading_error)} },
   Latency: { unit: 'ms', series: {'Command round trip': (f: Frame) => f.step?.command_latency_ms} },
 };
+const comparisonGroups = {
+  Velocity: groups.Velocity,
+  'Goal distance': { unit:'m', series:{'Goal distance':groups.Position.series['Goal distance']} },
+  'Goal heading error': groups.Heading,
+  Clearance: { unit:'m', series:{'Obstacle clearance':groups.Position.series['Obstacle clearance']} },
+};
+type SignalGroup = { unit: string; series: Record<string, (frame: Frame) => number | null | undefined> };
 
 export const reading = (value: unknown, digits = 2) => typeof value === 'number' && Number.isFinite(value) ? value.toFixed(digits) : '—';
 
-export function Telemetry({ frames, selected, seek }: { frames: Frame[]; selected?: Frame; seek: (time: number) => void }) {
-  const [mode,setMode] = useState<keyof typeof groups>('Velocity');
+export function Telemetry({ frames, selected, seek, comparisonFrames, selectedTime = selected?.time }: {
+  frames: Frame[]; selected?: Frame; seek: (time: number) => void; comparisonFrames?: Frame[]; selectedTime?: number;
+}) {
+  const [mode,setMode] = useState('Velocity');
+  const available: Record<string, SignalGroup> = comparisonFrames ? comparisonGroups : groups;
   const host = useRef<HTMLDivElement>(null);
   const plot = useRef<echarts.ECharts | null>(null);
   const onSeek = useRef(seek); onSeek.current = seek;
@@ -35,14 +45,17 @@ export function Telemetry({ frames, selected, seek }: { frames: Frame[]; selecte
     return () => { observer.disconnect(); chart.dispose(); plot.current = null; };
   }, []);
   useEffect(() => {
-    const config = groups[mode];
-    const series: echarts.SeriesOption[] = Object.entries(config.series).map(([name,value]) => ({
+    const config = available[mode] ?? available.Velocity;
+    const makeSeries = (name: string, value: (f: Frame) => number | null | undefined, samples: Frame[]): echarts.SeriesOption => ({
       type:'line', name, showSymbol:false, connectNulls:false, animation:false,
-      data: frames.map(f => [f.time,value(f) ?? null]),
-    }));
+      data: samples.map(f => [f.time,value(f) ?? null]),
+    });
+    const series = Object.entries(config.series).flatMap(([name,value]) => comparisonFrames
+      ? [makeSeries(`Run A · ${name}`,value,frames),makeSeries(`Run B · ${name}`,value,comparisonFrames)]
+      : [makeSeries(name,value,frames)]);
     let lastDirection = 0;
     const markers: { xAxis: number; lineStyle: {color: string} }[] = [];
-    for (const f of frames) {
+    for (const f of comparisonFrames ? [] : frames) {
       const velocity = f.state.velocity?.[0];
       const direction = typeof velocity === 'number' && Math.abs(velocity) > .05 ? Math.sign(velocity) : 0;
       if (f.step?.info?.collision) markers.push({xAxis:f.time,lineStyle:{color:'#ff6d82'}});
@@ -50,19 +63,22 @@ export function Telemetry({ frames, selected, seek }: { frames: Frame[]; selecte
       else if (direction && lastDirection && direction !== lastDirection) markers.push({xAxis:f.time,lineStyle:{color:'#f9b979'}});
       if (direction) lastDirection = direction;
     }
-    series.push({ type:'line', name:'Events', data:[], markLine:{ silent:true, symbol:'none', label:{show:false},
+    if (!comparisonFrames) series.push({ type:'line', name:'Events', data:[], markLine:{ silent:true, symbol:'none', label:{show:false},
       lineStyle:{opacity:.55}, data:markers } });
     plot.current?.setOption({ backgroundColor:'transparent', animation:false,
-      color:['#76e5d4','#83abfc','#f0b575'], legend:{ top:0 }, tooltip:{trigger:'axis'},
+      color:comparisonFrames ? ['#79aaff','#c795ff'] : ['#76e5d4','#83abfc','#f0b575'], legend:{ top:0 }, tooltip:{trigger:'axis'},
       grid:{left:60,right:20,bottom:29,top:32}, xAxis:{ type:'value', min:0, name:'s', nameLocation:'end', nameGap:3 },
       yAxis:{type:'value', name:config.unit, splitLine:{lineStyle:{color:'#23344a'}}}, series }, { notMerge: true });
-  }, [frames,mode]);
+  }, [frames,mode,comparisonFrames,available]);
   useEffect(() => {
-    if (selected) plot.current?.dispatchAction({type:'updateAxisPointer', x:plot.current.convertToPixel({xAxisIndex:0},selected.time),
-      y:50, axesInfo:[{axisDim:'x',axisIndex:0,value:selected.time}]});
-  }, [frames,mode,selected]);
-  return <section className="surface telemetry"><div className="toolbar"><span className="eyebrow">ENGINEERING TELEMETRY</span>
-    <span className="spacer"/><select aria-label="Signal group" value={mode} onChange={e => setMode(e.target.value as keyof typeof groups)}>
-      {Object.keys(groups).map(name => <option key={name}>{name}</option>)}</select></div>
-    <div className="plot" ref={host} aria-label="Plot against simulation time"/><div className="hint">Click to seek · red: contact · blue: replan · amber: motion direction change (measured speed) · gaps: unavailable</div></section>;
+    const chart = plot.current;
+    if (chart && selectedTime !== undefined) chart.dispatchAction({type:'updateAxisPointer', x:chart.convertToPixel({xAxisIndex:0},selectedTime),
+      y:50, axesInfo:[{axisDim:'x',axisIndex:0,value:selectedTime}]});
+  }, [frames,mode,comparisonFrames,selectedTime]);
+  return <section className="surface telemetry"><div className="toolbar"><span className="eyebrow">{comparisonFrames?'PAIRED TELEMETRY':'ENGINEERING TELEMETRY'}</span>
+    <span className="spacer"/><select aria-label="Signal group" value={mode} onChange={e => setMode(e.target.value)}>
+      {Object.keys(available).map(name => <option key={name}>{name}</option>)}</select></div>
+    <div className="plot" ref={host} aria-label="Plot against simulation time"/><div className="hint">{comparisonFrames
+      ? 'Click to seek · gaps: unavailable · chart lines stop at the last recorded sample'
+      : 'Click to seek · red: contact · blue: replan · amber: motion direction change (measured speed) · gaps: unavailable'}</div></section>;
 }

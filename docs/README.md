@@ -15,3 +15,5 @@ describes one boundary and links to the others where they meet.
   generation, configuration, and comparison with Hybrid A*.
 - [ADASenv Workbench](WORKBENCH.md): local browser setup, run lifecycle,
   visualization and versioned telemetry.
+- [Run the Workbench customer demo](RUN_CUSTOMER_DEMO.md): Windows setup,
+  recording preparation, and the live and replay walkthrough.

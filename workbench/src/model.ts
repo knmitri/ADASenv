@@ -60,13 +60,50 @@ export function recording(events: RecordEvent[]) {
 }
 
 export function frameAtTime(frames: Frame[], time: number) {
-  let lo = 0, hi = frames.length;
+  return indexAtTime(frames, time, frame => frame.time);
+}
+
+export function indexAtTime<T>(samples: T[], time: number, timeOf: (sample: T) => number) {
+  let lo = 0, hi = samples.length;
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
-    if (frames[mid].time <= time + 1e-9) lo = mid + 1;
+    if (timeOf(samples[mid]) <= time + 1e-9) lo = mid + 1;
     else hi = mid;
   }
   return Math.max(0, lo - 1);
+}
+
+export type Recording = ReturnType<typeof recording>;
+
+function comparisonGeometry({ request, obstacles }: Scene) {
+  const { initial_state, goal, goal_slot_index, vehicle, slots, simulation } = request;
+  return {
+    start: [initial_state.position, initial_state.heading], goal, goal_slot_index,
+    vehicle: [vehicle.wheelbase, vehicle.width, vehicle.front_overhang, vehicle.rear_overhang],
+    bounds: [simulation.world_min_x, simulation.world_min_y, simulation.world_max_x, simulation.world_max_y],
+    slots: [...slots].sort((a, b) => a.index - b.index).map(s => [s.index, s.corners, s.orientation]),
+    obstacles: obstacles.map(o => JSON.stringify(o.polygon)).sort(),
+  };
+}
+
+export function comparisonIssue(a: Run, b: Run, left?: Recording, right?: Recording) {
+  if (a.id === b.id) return 'Choose two different recordings.';
+  if (a.status !== 'completed' || b.status !== 'completed') return 'Choose two completed recordings.';
+  if (a.scenario_id !== b.scenario_id || a.slot !== b.slot) return 'Choose recordings from the same scenario and slot.';
+  if (!left || !right) return;
+  if (!left.scene || !right.scene || left.frames.length < 2 || right.frames.length < 2)
+    return 'Both recordings need a scene and at least one simulation step.';
+  if (JSON.stringify(comparisonGeometry(left.scene)) !== JSON.stringify(comparisonGeometry(right.scene)))
+    return 'The recorded layouts, goal, vehicle dimensions, or start poses do not match.';
+}
+
+export function comparisonTimes(left: Frame[], right: Frame[]) {
+  return [...new Set([...left, ...right].map(frame => frame.time))].sort((a, b) => a - b);
+}
+
+export function comparisonSample(frames: Frame[], time: number) {
+  const index = frameAtTime(frames, time);
+  return { index, frame: frames[index], ended: time > (frames.at(-1)?.time ?? 0) + 1e-9 };
 }
 
 export function footprint(state: State, car: Vehicle): Point[] {

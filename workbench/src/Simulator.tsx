@@ -3,7 +3,8 @@ import { Application, Graphics, Text } from 'pixi.js';
 import { fit, footprint, project, unproject, type Camera, type Frame, type Point, type Scene, type State, type Waypoint } from './model';
 
 const layers = { grid: 'Grid & axes', initial: 'Initial plan', active: 'Active plan', trail: 'Driven trail', footprints: 'Pose footprints' };
-type Props = { scene?: Scene; frame?: Frame; trail: Frame[]; initial: Waypoint[]; color: number };
+type SharedView = { camera?: Camera; fitSize?: Point; change: (camera?: Camera) => void; measure: (size: Point) => void };
+type Props = { scene?: Scene; frame?: Frame; trail: Frame[]; initial: Waypoint[]; color: number; sharedView?: SharedView };
 
 export function Simulator(props: Props) {
   const host = useRef<HTMLDivElement>(null);
@@ -46,13 +47,19 @@ export function Simulator(props: Props) {
         graphics.poly(points.flatMap(p)).fill({ color, alpha }).stroke({ color: outline, width: 1.4 });
       };
       const draw = () => {
-        const { scene, frame, initial, trail, color } = latest.current;
+        const { scene, frame, initial, trail, color, sharedView } = latest.current;
         const v = visibility.current;
         const { width, height } = app.screen;
         graphics.clear();
         label.text = '';
         if (!scene) { app.render(); return; }
-        if (autoFit) view = fit(scene, width, height);
+        if (sharedView) {
+          const [w,h] = sharedView.fitSize ?? [width,height];
+          const centered = sharedView.camera ?? fit(scene,w,h);
+          view = sharedView.camera
+            ? { ...centered, x:centered.x+width/2, y:centered.y+height/2 }
+            : { ...centered, x:centered.x+(width-w)/2, y:centered.y+(height-h)/2 };
+        } else if (autoFit) view = fit(scene, width, height);
         const { simulation: bounds, vehicle, initial_state: start, goal, goal_slot_index } = scene.request;
         if (v.grid) {
           const [xmin, ymax] = unproject([0, 0], view), [xmax, ymin] = unproject([width, height], view);
@@ -98,22 +105,35 @@ export function Simulator(props: Props) {
         app.render();
       };
       redraw.current = draw;
-      reset.current = () => { autoFit = true; draw(); };
+      reset.current = () => {
+        if (latest.current.sharedView) latest.current.sharedView.change();
+        else { autoFit = true; draw(); }
+      };
+      const applyView = (next: Camera) => {
+        const shared = latest.current.sharedView;
+        if (shared) shared.change({ ...next, x:next.x-app.screen.width/2, y:next.y-app.screen.height/2 });
+        else { autoFit = false; view = next; draw(); }
+      };
       const point = (e: MouseEvent): Point => { const r = node.getBoundingClientRect(); return [e.clientX-r.left,e.clientY-r.top]; };
       const wheel = (e: WheelEvent) => {
-        e.preventDefault(); autoFit = false;
+        e.preventDefault();
         const at = point(e), world = unproject(at, view);
         const scale = Math.min(280, Math.max(2, view.scale*Math.exp(-e.deltaY*.0015)));
-        view = { x: at[0]-world[0]*scale, y: at[1]+world[1]*scale, scale }; draw();
+        applyView({ x: at[0]-world[0]*scale, y: at[1]+world[1]*scale, scale });
       };
       const down = (e: PointerEvent) => { if (e.button !== 0) return; node.setPointerCapture(e.pointerId); drag = point(e); };
       const move = (e: PointerEvent) => {
         const at = point(e);
-        if (drag) { autoFit = false; view = { ...view, x:view.x+at[0]-drag[0], y:view.y+at[1]-drag[1] }; drag=at; draw(); }
+        if (drag) { applyView({ ...view, x:view.x+at[0]-drag[0], y:view.y+at[1]-drag[1] }); drag=at; }
         setCursor(unproject(at, view).map(n => n.toFixed(2)).join(', '));
       };
       const up = () => { drag = undefined; };
-      const resize = new ResizeObserver(() => { app.resize(); draw(); });
+      const resized = () => {
+        app.resize();
+        latest.current.sharedView?.measure([app.screen.width,app.screen.height]);
+        draw();
+      };
+      const resize = new ResizeObserver(resized);
       resize.observe(node);
       node.addEventListener('wheel', wheel, { passive:false }); node.addEventListener('pointerdown', down);
       node.addEventListener('pointermove', move); node.addEventListener('pointerup', up); node.addEventListener('pointercancel', up);
@@ -123,7 +143,7 @@ export function Simulator(props: Props) {
         node.removeEventListener('pointermove', move); node.removeEventListener('pointerup', up); node.removeEventListener('pointercancel', up);
         app.destroy(true, { children: true });
       };
-      draw();
+      resized();
     }).catch(err => { if (!disposed) setError(`Renderer unavailable: ${String(err)}`); });
     return () => { disposed = true; redraw.current = reset.current = () => {}; clean(); };
   }, []);
@@ -138,7 +158,7 @@ export function Simulator(props: Props) {
       })}</div></details><button onClick={() => reset.current()}>Fit scene</button></div>
     <div className="view"><div className="canvas" ref={host} aria-label="Parking lot simulator" />
       {error && <div className="canvas-notice">{error}</div>}{!scene && !error && <div className="canvas-notice">Waiting for scene geometry</div>}</div>
-    <div className="map-footer"><span><b className="cyan">●</b> Driven</span><span><b className="blue">●</b> Forward</span>
+    <div className="map-footer"><span><b className="cyan">●</b> Driven</span><span><b style={{color:`#${props.color.toString(16).padStart(6,'0')}`}}>●</b> Forward</span>
       <span><b className="amber">●</b> Reverse</span><span>◇ Gear change</span><span className="spacer"/><span>XY {cursor} m</span></div>
   </section>;
 }

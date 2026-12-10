@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Simulator } from './Simulator';
+import { RunComparison } from './RunComparison';
 import { Telemetry, reading } from './Telemetry';
 import { frameAtTime, parseTrace, recording, terminal, type RecordEvent, type Run, type Scenario, type Scene, type Stack } from './model';
 import './style.css';
@@ -145,6 +146,7 @@ function Workbench() {
     <main>
       {error && <div role="alert" className="alert">{error}<button onClick={() => setError('')}>Dismiss</button></div>}
       {tab === 'Run Explorer' ? <section className="surface library"><div className="toolbar"><h1>Run Explorer</h1><span className="spacer"/><button onClick={() => void refresh()}>Refresh</button></div>
+        {runs.some(row => row.status === 'completed') && <RunComparison runs={runs} stacks={stacks}/>}
         <div className="table-scroll"><table><thead><tr>{['Run','Scenario / Slot','Stack','Status','Started','Parking','Planning','Execution','Reason','Configuration'].map(s=><th key={s}>{s}</th>)}</tr></thead>
         <tbody>{runs.map(row=><tr key={row.id}><td><button onClick={()=>openRun(row)} aria-label={`Open run ${row.id}`}>{row.id.slice(0,8)}</button></td>
           <td>{row.scenario_id} / {row.slot}</td><td>{row.stack_id}</td><td>{row.status}</td><td>{new Date(row.started_at).toLocaleString()}</td>
