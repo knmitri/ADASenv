@@ -241,6 +241,13 @@ def reset_payload_for_simulation(
     }
 
 
+def scene_event_payload(reset_payload: dict[str, Any], scenario: ParkingScenario) -> dict[str, Any]:
+    """Return render geometry alongside the unmodified planner reset payload."""
+    return {"request": reset_payload, "obstacles": [
+        {"id": obj.object_id, "type": obj.object_type, "polygon": obj.get_corners().tolist()}
+        for obj in scenario.get_parked_cars()]}
+
+
 def run_remote_slot(
     connection: JsonLineConnection,
     config: dict[str, Any],
@@ -250,6 +257,7 @@ def run_remote_slot(
     render_every: int,
     save_render_dir: Path | None,
     trace_dir: Path | None,
+    *, event_sink=None, after_tick=None,
 ) -> dict[str, Any]:
     cleanup = ExitStack()
     try:
@@ -263,6 +271,7 @@ def run_remote_slot(
             save_render_dir,
             trace_dir,
             cleanup,
+            event_sink=event_sink, after_tick=after_tick,
         )
     except BaseException as primary_error:
         try:
@@ -285,6 +294,7 @@ def _run_remote_slot(
     save_render_dir: Path | None,
     trace_dir: Path | None,
     cleanup: ExitStack,
+    *, event_sink=None, after_tick=None,
 ) -> dict[str, Any]:
     vehicle = configured_vehicle(config.get("benchmark_vehicle"))
     sim = ParkingSimulationEnvironment(vehicle=vehicle, config=config, scenario=scenario)
@@ -301,6 +311,15 @@ def _run_remote_slot(
     if trace is not None:
         cleanup.callback(trace.close)
 
+    def emit(event, **data):
+        if trace is not None:
+            trace.write(event, **data)
+        if event_sink is not None:
+            event_sink(event, data)
+
+    if event_sink is not None:
+        event_sink("scene", scene_event_payload(reset_payload, scenario))
+
     episode_start = time.perf_counter()
     plan_start = episode_start
     connection.send(reset_payload)
@@ -311,8 +330,8 @@ def _run_remote_slot(
     initial_path_points = path_points_from_response(ready)
     final_path_points = initial_path_points
     planning_diagnostics = ready.get("planning_diagnostics", {})
-    if trace is not None:
-        trace.write("reset", request=reset_payload, response=ready)
+    if trace is not None or event_sink is not None:
+        emit("reset", request=reset_payload, response=ready)
     plan_seconds = time.perf_counter() - plan_start
 
     info: dict[str, Any] = {}
@@ -321,6 +340,7 @@ def _run_remote_slot(
     command_roundtrip_seconds: list[float] = []
     dt = float(config["simulation"]["dt"])
     path_signature = None
+    last_event_path = initial_path_points
     replan_events = 0
     replan_observations = 0
     collision_ticks = 0
@@ -370,6 +390,9 @@ def _run_remote_slot(
             )
             if trace is not None and new_signature != path_signature:
                 trace.write("trajectory_update", step=total_steps, trajectory=response.get("planned_path", response.get("path", [])))
+            if event_sink is not None and final_path_points != last_event_path:
+                event_sink("trajectory_update", {"step": total_steps, "trajectory": final_path_points})
+                last_event_path = final_path_points
             path_signature = new_signature
 
         requested = MotionCommand(
@@ -391,13 +414,13 @@ def _run_remote_slot(
         state, info = sim.step(acceleration, steering)
         collision_ticks += bool(info.get("collision"))
         simulation_step_seconds += time.perf_counter() - simulation_step_start
-        if trace is not None:
+        if trace is not None or event_sink is not None:
             trace_response = {
                 key: value
                 for key, value in response.items()
                 if key not in {"planned_path", "path"}
             }
-            trace.write(
+            emit(
                 "step",
                 step=total_steps,
                 command={
@@ -407,6 +430,8 @@ def _run_remote_slot(
                 },
                 state_before=state_before,
                 state_after=state,
+                **({"achieved_acceleration_mps2": (float(state["velocity"][0]) - float(state_before["velocity"][0])) / dt,
+                    "achieved_steering_rad": float(state["steering_angle"])} if event_sink is not None else {}),
                 info=info,
                 command_latency_ms=command_seconds * 1000.0,
                 command_latency_source=COMMAND_LATENCY_SOURCE,
@@ -417,6 +442,8 @@ def _run_remote_slot(
         total_steps += 1
         if info["done"]:
             break
+        if after_tick is not None:
+            after_tick(total_steps, dt)
 
     render_path = None
     if save_render_dir is not None and visualizer is not None:
@@ -500,8 +527,9 @@ def _run_remote_slot(
         "final_commanded_path": final_path_points,
         "render_path": str(render_path) if render_path is not None else "",
     }
+    if trace is not None or event_sink is not None:
+        emit("result", result=result, final_info=info)
     if trace is not None:
-        trace.write("result", result=result, final_info=info)
         result["trace_path"] = str(trace.path)
     connection.send({"type": "result", "result": result, "info": info})
     ack = connection.receive()
@@ -643,6 +671,7 @@ def _run_experiment(
             for slot in slots:
                 scenario = scenario_for_slot(base_scenario, slot)
                 print(f"  Slot {slot}:", flush=True)
+                hooks = {key: getattr(args, key) for key in ("event_sink", "after_tick") if hasattr(args, key)}
                 result = run_remote_slot(
                     connection=connection,
                     config=config,
@@ -652,6 +681,7 @@ def _run_experiment(
                     render_every=max(1, args.render_every),
                     save_render_dir=args.save_render_dir,
                     trace_dir=args.trace_dir,
+                    **hooks,
                 )
                 result["scenario_id"] = base_scenario.scenario_id
                 result["process_spawn_seconds"] = process_spawn_seconds

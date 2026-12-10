@@ -23,6 +23,10 @@ CMakeUserPresets.json
 .vscode/
 
 # Generated artifacts
+/workbench/node_modules/
+/workbench/dist/
+/workbench/playwright-report/
+/workbench/test-results/
 artifacts/*
 !artifacts/scenarios/
 artifacts/scenarios/*

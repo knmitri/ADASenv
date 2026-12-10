@@ -1,0 +1,28 @@
+{
+  "name": "adasenv-workbench",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "test": "node --experimental-strip-types --test src/model.test.ts",
+    "test:e2e": "playwright test"
+  },
+  "engines": { "node": ">=22.13" },
+  "dependencies": {
+    "echarts": "6.1.0",
+    "pixi.js": "8.9.2",
+    "react": "19.1.0",
+    "react-dom": "19.1.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2",
+    "@types/node": "22.15.30",
+    "@types/react": "19.1.6",
+    "@types/react-dom": "19.1.5",
+    "@vitejs/plugin-react": "4.5.1",
+    "typescript": "5.8.3",
+    "vite": "6.4.6"
+  }
+}

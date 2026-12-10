@@ -13,3 +13,5 @@ describes one boundary and links to the others where they meet.
   comparisons, metrics, and output artifacts.
 - [State Lattice planner](STATE_LATTICE.md): exact-state search, primitive
   generation, configuration, and comparison with Hybrid A*.
+- [ADASenv Workbench](WORKBENCH.md): local browser setup, run lifecycle,
+  visualization and versioned telemetry.
